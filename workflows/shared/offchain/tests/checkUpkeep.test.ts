@@ -19,7 +19,7 @@ import {chainSelectorOf, checkUpkeepMock, type CallContractInput} from '../testi
 // Largest estimates with estimate * 64 / 63 + WRITE_OVERHEAD_GAS within the default quota
 // (MAX_WRITE_GAS) and within Ethereum's.
 const MAX_ESTIMATE = 9_597_657n;
-const ETHEREUM_MAX_ESTIMATE = 16_268_979n;
+const ETHEREUM_MAX_ESTIMATE = 15_503_907n;
 
 const CHAIN_NAME = 'ethereum-mainnet';
 const CHAIN_SELECTOR = chainSelectorOf(CHAIN_NAME);

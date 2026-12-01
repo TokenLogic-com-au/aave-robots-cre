@@ -1,11 +1,11 @@
 import type {Hex} from 'viem';
 
 // Gas quota of a CRE write (`ChainWrite.EVM.TransactionGasLimit`): the gas limit the DON gives
-// our writes, which send none. Measured on-chain: 10M, except on Ethereum, which Chainlink raised
-// to 2^24 in October 2026. `submitReport` skips writes whose estimate doesn't fit.
+// our writes, which send none. Measured on-chain: 10M, except on Ethereum, where it is 16M since
+// 24 Nov 2026. `submitReport` skips writes whose estimate doesn't fit.
 export const MAX_WRITE_GAS = 10_000_000n;
 export const MAX_WRITE_GAS_BY_CHAIN: Readonly<Record<string, bigint>> = {
-  'ethereum-mainnet': 16_777_216n,
+  'ethereum-mainnet': 16_000_000n,
 };
 
 // Forwarder report verification and call overhead on top of `onReport` itself.

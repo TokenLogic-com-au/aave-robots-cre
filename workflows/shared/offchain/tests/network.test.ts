@@ -28,7 +28,7 @@ describe('getEvmClient', () => {
 
 describe('maxWriteGas', () => {
   test('uses the raised quota on Ethereum', () => {
-    expect(maxWriteGas(getEvmClient(MAINNET)!)).toBe(16_777_216n);
+    expect(maxWriteGas(getEvmClient(MAINNET)!)).toBe(16_000_000n);
   });
 
   test('uses the default quota on other chains', () => {
