@@ -22,12 +22,16 @@ import {
 export type EvmClient = InstanceType<typeof cre.capabilities.EVMClient>;
 
 /// How `onReport` is estimated and written. Defaults suit a permissionless `onReport`; a robot
-/// pinning the forwarder passes it as `from`, with the expected workflow id as `metadata`.
+/// pinning the forwarder passes it as `from`.
 export type SubmitOptions = {
   from?: Hex;
-  metadata?: Hex;
   gasLimit?: bigint;
 };
+
+// The forwarder passes `rawReport[45:109]` to `onReport` as `metadata`: workflow id, name,
+// owner and report id.
+const FORWARDER_METADATA_START = 45;
+const FORWARDER_METADATA_END = 109;
 
 /// Calls `checkUpkeep(checkData)` on the robot, at `blockNumber` if given (latest block
 /// otherwise). Returns `performData` if the robot wants `onReport` submitted this tick, or
@@ -80,7 +84,7 @@ export function estimateOnReport<TConfig>(
   robotAddress: string,
   performData: Hex,
   label: string,
-  {from = zeroAddress, metadata = '0x'}: Pick<SubmitOptions, 'from' | 'metadata'> = {},
+  {from = zeroAddress, metadata = '0x'}: {from?: Hex; metadata?: Hex} = {},
 ): bigint | null {
   const data = encodeFunctionData({
     abi: IAaveCREReceiverABI,
@@ -110,20 +114,33 @@ export function fitsWriteQuota(estimate: bigint, gasLimit: bigint = MAX_WRITE_GA
   return requiredWriteGas(estimate) <= gasLimit;
 }
 
-/// Estimates `onReport`, then signs `performData` and writes it as its `report` directly to
-/// the robot (no MailboxCRE indirection). The estimate only gates the write: it is skipped if
-/// `onReport` would revert or not fit `gasLimit` (the chain's CRE quota by default). The write sends no
-/// `gasConfig` unless `gasLimit` is given, so the DON applies its default, which is the quota;
-/// requesting exactly Ethereum's per-transaction cap explicitly can be rejected. Returns the tx
-/// hash, or `null` (after logging) if skipped, if the tx failed or if `onReport` reverted inside it.
+/// Signs `performData`, estimates `onReport` with the signed report's metadata, then writes the
+/// report directly to the robot (no MailboxCRE indirection). The estimate only gates the write: it
+/// is skipped if `onReport` would revert or not fit `gasLimit` (the chain's CRE quota by default).
+/// The write sends no `gasConfig` unless `gasLimit` is given, so the DON applies its default,
+/// which is the quota; requesting exactly Ethereum's per-transaction cap explicitly can be
+/// rejected. Returns the tx hash, or `null` (after logging) if skipped, if the tx failed or if
+/// `onReport` reverted inside it.
 export function submitReport<TConfig>(
   runtime: Runtime<TConfig>,
   evmClient: EvmClient,
   robotAddress: string,
   performData: Hex,
   label: string,
-  {from, metadata, gasLimit}: SubmitOptions = {},
+  {from, gasLimit}: SubmitOptions = {},
 ): string | null {
+  const report = runtime
+    .report({
+      encodedPayload: hexToBase64(performData),
+      encoderName: 'evm',
+      signingAlgo: 'ecdsa',
+      hashingAlgo: 'keccak256',
+    })
+    .result();
+
+  const metadata = bytesToHex(
+    report.rawReport().subarray(FORWARDER_METADATA_START, FORWARDER_METADATA_END),
+  );
   const estimate = estimateOnReport(runtime, evmClient, robotAddress, performData, label, {
     from,
     metadata,
@@ -136,15 +153,6 @@ export function submitReport<TConfig>(
     );
     return null;
   }
-
-  const report = runtime
-    .report({
-      encodedPayload: hexToBase64(performData),
-      encoderName: 'evm',
-      signingAlgo: 'ecdsa',
-      hashingAlgo: 'keccak256',
-    })
-    .result();
 
   const writeResult = evmClient
     .writeReport(runtime, {
