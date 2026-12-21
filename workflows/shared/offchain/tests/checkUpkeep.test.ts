@@ -29,6 +29,8 @@ const WORKFLOW_ID = ('0x' + '33'.repeat(32)) as Hex;
 const TX_HASH = ('0xab' + 'cd'.repeat(31)) as Hex;
 const PERFORM_DATA = '0xdeadbeef' as Hex;
 const LABEL = 'test';
+// The test runtime fills report header byte i with i; the forwarder metadata is bytes 45-108.
+const TEST_REPORT_METADATA = bytesToHex(Uint8Array.from({length: 64}, (_, i) => 45 + i));
 
 type EstimateGasInput = {msg: {from: Uint8Array; to: Uint8Array; data: Uint8Array}};
 type WriteReportInput = {receiver: Uint8Array; gasConfig?: {gasLimit: bigint | string}};
@@ -165,11 +167,12 @@ describe('submitReport', () => {
     expect(write!.gasConfig).toBeUndefined();
   });
 
-  test('estimates as `from` with `metadata` and writes with a custom gas limit', () => {
+  test('estimates as `from` with the signed report metadata and writes with a custom gas limit', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    let from: Hex | undefined;
+    let call: {from: Hex; args: readonly unknown[] | undefined} | undefined;
     evmMock.estimateGas = (req: EstimateGasInput) => {
-      from = bytesToHex(req.msg.from);
+      const {args} = decodeFunctionData({abi: IAaveCREReceiverABI, data: bytesToHex(req.msg.data)});
+      call = {from: bytesToHex(req.msg.from), args};
       return {gas: 1n};
     };
     let gasLimit: bigint | undefined;
@@ -180,10 +183,9 @@ describe('submitReport', () => {
 
     submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL, {
       from: FORWARDER,
-      metadata: WORKFLOW_ID,
       gasLimit: 5_000_000n,
     });
-    expect(from).toBe(FORWARDER);
+    expect(call).toEqual({from: FORWARDER, args: [TEST_REPORT_METADATA, PERFORM_DATA]});
     expect(gasLimit).toBe(5_000_000n);
   });
 
