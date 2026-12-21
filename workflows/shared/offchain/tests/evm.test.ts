@@ -4,8 +4,7 @@ import {EvmMock, newTestRuntime, test} from '@chainlink/cre-sdk/test';
 import {bytesToHex, decodeFunctionData, encodeFunctionResult, hexToBytes, parseAbi} from 'viem';
 
 import {finalizedBlock, read} from '../evm';
-import {getEvmClient} from '../network';
-import {chainSelectorOf} from '../testing/mocks';
+import {chainSelectorOf, testEvmClient} from '../testing/mocks';
 
 const CHAIN_NAME = 'ethereum-mainnet';
 const CHAIN_SELECTOR = chainSelectorOf(CHAIN_NAME);
@@ -16,9 +15,7 @@ const ABI = parseAbi([
   'function balanceOf(address) view returns (uint256)',
 ]);
 
-function evmClient() {
-  return getEvmClient({chainName: CHAIN_NAME})!;
-}
+const evmClient = () => testEvmClient(CHAIN_NAME);
 
 describe('read', () => {
   test('calls a function without args at the latest block', () => {

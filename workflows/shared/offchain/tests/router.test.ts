@@ -1,5 +1,4 @@
 import {describe, expect} from 'bun:test';
-import {TxStatus} from '@chainlink/cre-sdk';
 import {EvmMock, newTestRuntime, test} from '@chainlink/cre-sdk/test';
 import {
   bytesToHex,
@@ -14,17 +13,20 @@ import {
   type Hex,
 } from 'viem';
 
-import {IAaveCREReceiverABI} from '../abi/IAaveCREReceiver';
-import {getEvmClient} from '../network';
 import {cronSlot, encodeRouterReport, routeIdOf, submitRoutedReport} from '../router';
-import {chainSelectorOf} from '../testing/mocks';
+import {
+  chainSelectorOf,
+  mockWrite,
+  testEvmClient,
+  TEST_REPORT_METADATA,
+  TEST_TX_HASH,
+} from '../testing/mocks';
 
 const CHAIN_NAME = 'ethereum-mainnet';
 const CHAIN_SELECTOR = chainSelectorOf(CHAIN_NAME);
 const EXECUTOR = '0x1111111111111111111111111111111111111111' as Hex;
 const ROUTER = '0x2222222222222222222222222222222222222222' as Hex;
 const FORWARDER = '0x3333333333333333333333333333333333333333' as Hex;
-const TX_HASH = ('0xab' + 'cd'.repeat(31)) as Hex;
 const ROUTE_ID = routeIdOf('test-job');
 const SLOT = 1_765_000_000n;
 const PAYLOAD = '0xbeef' as Hex;
@@ -37,9 +39,7 @@ const ABI = parseAbi([
 ]);
 const ROUTER_REPORT = parseAbiParameters('bytes32, uint64, uint40, bytes');
 
-function evmClient() {
-  return getEvmClient({chainName: CHAIN_NAME})!;
-}
+const evmClient = () => testEvmClient(CHAIN_NAME);
 
 /// Answers the executor's `ROUTER` and the router's `FORWARDER` and `CHAIN_SELECTOR`, and
 /// records which contract each was asked of.
@@ -94,53 +94,35 @@ describe('submitRoutedReport', () => {
   test('writes the router report to the router, estimating as the forwarder', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     const askedOf = mockReads(evmMock);
-    let estimate: {from: Hex; to: Hex; report: Hex} | undefined;
-    evmMock.estimateGas = (req) => {
-      const {args} = decodeFunctionData({
-        abi: IAaveCREReceiverABI,
-        data: bytesToHex(req.msg!.data),
-      });
-      estimate = {
-        from: bytesToHex(req.msg!.from),
-        to: bytesToHex(req.msg!.to),
-        report: args![1] as Hex,
-      };
-      return {gas: 400_000n};
-    };
-    let receiver: Hex | undefined;
-    evmMock.writeReport = (input) => {
-      receiver = bytesToHex(input.receiver!);
-      return {txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)};
-    };
+    const {estimates, writes} = mockWrite(evmMock);
 
-    expect(submitRoutedReport(newTestRuntime(), evmClient(), route, LABEL)).toBe(TX_HASH);
+    expect(submitRoutedReport(newTestRuntime(), evmClient(), route, LABEL)).toBe(TEST_TX_HASH);
     expect(askedOf).toEqual({ROUTER: EXECUTOR, FORWARDER: ROUTER, CHAIN_SELECTOR: ROUTER});
-    expect(estimate).toEqual({
-      from: FORWARDER,
-      to: ROUTER,
-      report: encodeRouterReport({
-        routeId: ROUTE_ID,
-        chainSelector: CHAIN_SELECTOR,
-        slotTimestamp: SLOT,
-        payload: PAYLOAD,
-      }),
-    });
-    expect(receiver).toBe(ROUTER);
+    expect(estimates).toEqual([
+      {
+        from: FORWARDER,
+        to: ROUTER,
+        metadata: TEST_REPORT_METADATA,
+        report: encodeRouterReport({
+          routeId: ROUTE_ID,
+          chainSelector: CHAIN_SELECTOR,
+          slotTimestamp: SLOT,
+          payload: PAYLOAD,
+        }),
+      },
+    ]);
+    expect(writes).toEqual([{receiver: ROUTER}]);
   });
 
   test('writes nothing when the router would reject the report', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     mockReads(evmMock);
+    const {writes} = mockWrite(evmMock);
     evmMock.estimateGas = () => {
       throw new Error('execution reverted');
     };
-    let written = false;
-    evmMock.writeReport = () => {
-      written = true;
-      return {txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)};
-    };
 
     expect(submitRoutedReport(newTestRuntime(), evmClient(), route, LABEL)).toBeNull();
-    expect(written).toBe(false);
+    expect(writes).toEqual([]);
   });
 });
