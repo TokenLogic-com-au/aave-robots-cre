@@ -34,31 +34,32 @@ Add one entry to `targets` per `(hub, assetId)` pair you want to monitor. The sa
 
 ## Local commands
 
+From the repo root, whose package covers every workflow:
+
 ```bash
-# install offchain deps (uses repo-root .npmrc — 7-day maturity gate + exact pins)
-cd workflows/fee-shares-minter/offchain
-npm install
-npm run typecheck
+make install                          # once
+make typecheck
+make test-offchain-fee-shares-minter
 ```
 
 ## Simulate / deploy
 
-Run from the repository's `workflows/` directory (where `project.yaml` lives):
+From the repo root (the targets run the CRE CLI in `workflows/`, where `project.yaml` lives):
 
 ```bash
-cre workflow simulate ./fee-shares-minter/offchain --target=staging-settings
-cre workflow deploy   ./fee-shares-minter/offchain --target=production-settings
+make cre-simulate job=fee-shares-minter target=devnet-settings
+make cre-deploy   job=fee-shares-minter target=production-settings
 ```
 
 ## Unsigned transactions (governance / multisig)
 
-`npm run` shortcuts live in [`offchain/package.json`](./package.json) (run from this folder). The `:unsigned` variants pass `--unsigned`, which **prints the raw transaction instead of broadcasting it** — nothing is signed or sent on-chain:
+`unsigned=1` on `cre-deploy`, and always `cre-activate` / `cre-pause` / `cre-delete`, pass `--unsigned`, which **prints the raw transaction instead of broadcasting it** — nothing is signed or sent on-chain:
 
 ```bash
-npm run deploy:production:unsigned     # upsert (register/update)
-npm run activate:production:unsigned
-npm run pause:production:unsigned
-npm run delete:production:unsigned
+make cre-deploy   job=fee-shares-minter target=production-settings unsigned=1   # upsert (register/update)
+make cre-activate job=fee-shares-minter target=production-settings
+make cre-pause    job=fee-shares-minter target=production-settings
+make cre-delete   job=fee-shares-minter target=production-settings
 ```
 
 Prerequisites and caveats:

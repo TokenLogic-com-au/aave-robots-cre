@@ -1,10 +1,7 @@
 -include .env
 
-# Every offchain package (shared + one per robot), so a new robot needs no Makefile or CI change.
-OFFCHAIN := $(patsubst workflows/%/offchain/package.json,%,$(wildcard workflows/*/offchain/package.json))
-
 update :; forge update
-install :; forge install && npm install && for pkg in $(OFFCHAIN); do npm --prefix workflows/$$pkg/offchain install || exit 1; done
+install :; forge install && npm install
 
 build :; forge build --sizes
 test :; forge test -vvv --ffi
@@ -14,11 +11,24 @@ gas-snapshot :; forge snapshot --match-contract 'FeeSharesMinter'
 
 generate-abis :; npm run generate-abis
 
-# make typecheck-<robot> / test-offchain-<robot> (`shared` for the shared helpers), or `-all`.
-typecheck-all :; for pkg in $(OFFCHAIN); do (cd workflows/$$pkg/offchain && npm run typecheck) || exit 1; done
-test-offchain-all :; for pkg in $(OFFCHAIN); do (cd workflows/$$pkg/offchain && npm test) || exit 1; done
-typecheck-% :; cd workflows/$*/offchain && npm run typecheck
-test-offchain-% :; cd workflows/$*/offchain && npm test
+# Offchain: the root package covers the shared helpers and every robot, so a new robot needs no
+# Makefile or CI change. `make test-offchain-<robot>` runs one robot (`shared` for the helpers).
+typecheck :; npm run typecheck
+test-offchain :; npm test
+test-offchain-% :; bun test ./workflows/$*
+
+# CRE workflow lifecycle, run from workflows/ (where project.yaml lives). `target` is a target of
+# the robot's workflow.yaml.
+#   make cre-simulate job=<robot> target=<target> [trigger=<index>]
+#   make cre-deploy   job=<robot> target=<target> [unsigned=1]
+#   make cre-activate | cre-pause | cre-delete job=<robot> target=<target>
+# `unsigned=1`, and always activate / pause / delete, print the transaction for the owner Safe
+# instead of sending it.
+CRE = @[ -n "$(job)" ] && [ -n "$(target)" ] || { echo "ERROR: pass job=<robot> target=<target>"; exit 1; }; cd workflows && cre workflow
+CRE_ARGS = ./$(job)/offchain --project-root=. --env=../.env --target=$(target)
+cre-simulate :; $(CRE) simulate $(CRE_ARGS) --non-interactive --trigger-index=$(or $(trigger),0)
+cre-deploy :; $(CRE) deploy $(CRE_ARGS) $(if $(unsigned),--unsigned)
+cre-activate cre-pause cre-delete :; $(CRE) $(@:cre-%=%) $(CRE_ARGS) --unsigned --yes
 
 # `cast wallet import <name>` first, then set ACCOUNT_NAME in .env.
 deploy-account :; forge script ${contract} --rpc-url ${chain} --account ${ACCOUNT_NAME} -vvvv --slow $(if ${dry},,--verify ${verifier} --broadcast)

@@ -51,17 +51,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # Bun 1.5 refuses the in-place bundle the cre-sdk 1.6.0 workflow compiler does.
       - uses: oven-sh/setup-bun@v2
-      # Every package is installed first: robot typechecks also compile workflows/shared/offchain.
-      - name: Install offchain deps
-        run: for dir in workflows/*/offchain; do (cd "$dir" && npm ci) || exit 1; done
-      - name: Typecheck and test every offchain workflow
-        run: |
-          for dir in workflows/*/offchain; do
-            echo "::group::$dir"
-            (cd "$dir" && npm run typecheck && npm test) || exit 1
-            echo "::endgroup::"
-          done
+        with:
+          bun-version: "1.4.0"
+      - name: Install deps
+        run: npm ci
+      - name: Typecheck every offchain workflow
+        run: npm run typecheck
+      - name: Test every offchain workflow
+        run: npm test
 
   abis-up-to-date:
     runs-on: ubuntu-latest
