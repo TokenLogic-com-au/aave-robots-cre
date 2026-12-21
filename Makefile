@@ -17,18 +17,49 @@ typecheck :; npm run typecheck
 test-offchain :; npm test
 test-offchain-% :; bun test ./workflows/$*
 
-# CRE workflow lifecycle, run from workflows/ (where project.yaml lives). `target` is a target of
-# the robot's workflow.yaml.
-#   make cre-simulate job=<robot> target=<target> [trigger=<index>]
-#   make cre-deploy   job=<robot> target=<target> [unsigned=1]
-#   make cre-activate | cre-pause | cre-delete job=<robot> target=<target>
-# `unsigned=1`, and always activate / pause / delete, print the transaction for the owner Safe
-# instead of sending it.
-CRE = @[ -n "$(job)" ] && [ -n "$(target)" ] || { echo "ERROR: pass job=<robot> target=<target>"; exit 1; }; cd workflows && cre workflow
-CRE_ARGS = ./$(job)/offchain --project-root=. --env=../.env --target=$(target)
-cre-simulate :; $(CRE) simulate $(CRE_ARGS) --non-interactive --trigger-index=$(or $(trigger),0)
-cre-deploy :; $(CRE) deploy $(CRE_ARGS) $(if $(unsigned),--unsigned)
-cre-activate cre-pause cre-delete :; $(CRE) $(@:cre-%=%) $(CRE_ARGS) --unsigned --yes
+# ------------------------------------------------------------------------------------------
+# CRE workflows: simulate, deploy, activate, pause, delete
+#
+# Every command needs two things:
+#   job     the robot's folder under workflows/         e.g. fee-shares-minter
+#   target  a target of its offchain/workflow.yaml      e.g. devnet-settings
+#
+# Examples:
+#   make cre-simulate job=fee-shares-minter target=devnet-settings
+#   make cre-deploy   job=fee-shares-minter target=production-settings
+#   make cre-deploy   job=fee-shares-minter target=production-settings unsigned=1
+#   make cre-activate job=fee-shares-minter target=production-settings
+#   make cre-pause    job=fee-shares-minter target=production-settings
+#   make cre-delete   job=fee-shares-minter target=production-settings
+#
+# `unsigned=1` on cre-deploy, and cre-activate / cre-pause / cre-delete always, only print the
+# transaction for the owner Safe to send. They send nothing themselves.
+#
+# cre-simulate runs the workflow's first trigger. Add trigger=1 for the second, and so on.
+# ------------------------------------------------------------------------------------------
+
+# The part every command shares: which workflow, where project.yaml and .env are, which target.
+# The commands run inside workflows/, so the paths are relative to it.
+CRE_WORKFLOW = ./$(job)/offchain --project-root=. --env=../.env --target=$(target)
+
+# Stops with a usage line when job or target is missing.
+cre-check:
+	@test -n "$(job)" -a -n "$(target)" || { echo "Usage: make $(MAKECMDGOALS) job=<robot> target=<target>"; exit 1; }
+
+cre-simulate: cre-check
+	cd workflows && cre workflow simulate $(CRE_WORKFLOW) --non-interactive --trigger-index=$(or $(trigger),0)
+
+cre-deploy: cre-check
+	cd workflows && cre workflow deploy $(CRE_WORKFLOW) $(if $(unsigned),--unsigned)
+
+cre-activate: cre-check
+	cd workflows && cre workflow activate $(CRE_WORKFLOW) --unsigned --yes
+
+cre-pause: cre-check
+	cd workflows && cre workflow pause $(CRE_WORKFLOW) --unsigned --yes
+
+cre-delete: cre-check
+	cd workflows && cre workflow delete $(CRE_WORKFLOW) --unsigned --yes
 
 # `cast wallet import <name>` first, then set ACCOUNT_NAME in .env.
 deploy-account :; forge script ${contract} --rpc-url ${chain} --account ${ACCOUNT_NAME} -vvvv --slow $(if ${dry},,--verify ${verifier} --broadcast)
