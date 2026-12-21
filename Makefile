@@ -9,7 +9,7 @@ test-unit :; forge test --no-match-contract 'Fork' -vvv
 test-fork :; forge test --match-contract 'Fork' -vvv --ffi
 gas-snapshot :; forge snapshot --match-contract 'FeeSharesMinter'
 
-generate-abis :; npm run generate-abis
+check-abis :; npm run check-abis
 
 # Offchain: the root package covers the shared helpers and every robot, so a new robot needs no
 # Makefile or CI change. `make test-offchain-<robot>` runs one robot (`shared` for the helpers).

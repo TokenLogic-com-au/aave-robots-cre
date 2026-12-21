@@ -9,7 +9,7 @@
   },
   "license": "MIT",
   "scripts": {
-    "generate-abis": "node workflows/shared/offchain/generate-abis.mjs",
+    "check-abis": "bun workflows/shared/offchain/check-abis.mjs",
     "typecheck": "tsc --noEmit",
     "test": "bun test ./workflows",
     "lint": "prettier --check \"./workflows/**/*.sol\" \"./workflows/**/*.ts\" \"./workflows/**/*.yaml\" \"./workflows/**/*.json\"",

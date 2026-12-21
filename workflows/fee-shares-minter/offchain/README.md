@@ -1,36 +1,32 @@
 # FeeSharesMinter — CRE workflow
 
-Off-chain workflow that drives the [`FeeSharesMinter`](../src/FeeSharesMinter.sol) on-chain robot. On every cron tick, for each configured `(minter, hub, assetId)` target:
+Off-chain workflow that drives the [`FeeSharesMinter`](../src/FeeSharesMinter.sol) on-chain robot. On every cron tick, for each network with a `minter` and each Aave v4 hub of that network:
 
-1. Call `checkUpkeep(abi.encode(hub, assetId))` on the robot.
-2. If `upkeepNeeded === true`, estimate gas for `onReport` (skip on revert).
-3. Sign the returned `performData` and call `writeReport(receiver=minter, report)`.
+1. Read the hub's asset count.
+2. Call `checkUpkeep` on the robot with every `(hub, assetId)` pair of the hub. It returns the pairs that can be minted now.
+3. If there are any, estimate gas for `onReport` (skip on revert), sign the returned `performData` and call `writeReport(receiver=minter, report)`: one transaction mints them all.
+4. Read the receipt and log each `MintFeeShares` event.
 
 Because `FeeSharesMinter.onReport` is **permissionless**, no `MailboxCRE` intermediary is needed — the report is delivered directly to the robot.
 
-The on-chain ABI is sourced from a checked-in `as const` TypeScript file at [`workflows/shared/offchain/abi/IAaveCREReceiver.ts`](../../shared/offchain/abi/IAaveCREReceiver.ts), generated from the Solidity interface via `npm run generate-abis` at the repo root. The TS code never re-declares ABIs — when the interface changes, regenerate and commit.
+The on-chain ABIs come from the small hand-written files in [`workflows/shared/offchain/abi/`](../../shared/offchain/abi), which hold only the signatures the workflows use. `npm run check-abis` at the repo root checks them against the Solidity build — when an interface changes, update the signature there.
 
 ## Config schema
 
 ```jsonc
 {
-  "schedule": "*/5 * * * *",
+  "schedule": "0 11 * * *",
   "evms": [
     {
       "chainName": "ethereum-mainnet",
-      "targets": [
-        {
-          "minter": "0x...", // deployed FeeSharesMinter address
-          "hub": "0x...", // Aave V4 Hub to mint on (e.g. CORE_HUB)
-          "assetId": 0, // asset id within that Hub
-        },
-      ],
+      "isTestnet": false,
+      "minter": "0x...", // deployed FeeSharesMinter; while empty the network registers no trigger
     },
   ],
 }
 ```
 
-Add one entry to `targets` per `(hub, assetId)` pair you want to monitor. The same workflow handles multiple targets and multiple chains.
+Hubs and assets are not configured here. The hubs of a network come from the address book, through `hubsFor` in [`shared/offchain/addresses.ts`](../../shared/offchain/addresses.ts) (the three Ethereum v4 hubs today), with one cron trigger per hub; the assets are every asset id of the hub. Which of them mint is decided on-chain, by the thresholds set on the minter.
 
 ## Local commands
 
