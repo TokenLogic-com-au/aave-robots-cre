@@ -1,18 +1,20 @@
 import {describe, expect} from 'bun:test';
 import {TxStatus} from '@chainlink/cre-sdk';
 import {EvmMock, newTestRuntime, test} from '@chainlink/cre-sdk/test';
-import type {Hex} from 'viem';
+import {zeroAddress, type Hex} from 'viem';
 
 import {chainSelectorOf, checkUpkeepMock, mockWrite, TEST_TX_HASH} from '../testing/mocks';
+import type {NetworkConfig} from '../config';
 import {createUpkeepWorkflow} from '../upkeep';
 
 const CHAIN_NAME = 'ethereum-mainnet';
 const CHAIN_SELECTOR = chainSelectorOf(CHAIN_NAME);
 const RECEIVER = '0x1111111111111111111111111111111111111111' as Hex;
+const FORWARDER = '0x2222222222222222222222222222222222222222' as Hex;
 // The workflow treats performData as opaque (it only signs it), so any non-empty payload works.
 const PERFORM_DATA = '0xdeadbeef' as Hex;
 const SCHEDULE = '0 */10 * * * *';
-const NETWORK = {chainName: CHAIN_NAME, isTestnet: false, receiver: RECEIVER};
+const NETWORK: NetworkConfig = {chainName: CHAIN_NAME, isTestnet: false, receiver: RECEIVER};
 
 const workflow = createUpkeepWorkflow({idle: 'No action needed', done: 'actions performed'});
 const run = (network = NETWORK, {createReceiverHandler} = workflow) =>
@@ -64,6 +66,25 @@ describe('createUpkeepWorkflow', () => {
     expect(estimates.map(({to, report}) => ({to, report}))).toEqual([
       {to: RECEIVER, report: PERFORM_DATA},
     ]);
+    expect(writes).toEqual([{receiver: RECEIVER}]);
+  });
+
+  test('estimates as the zero address when the network sets no forwarder', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    evmMock.callContract = checkUpkeepMock(true, PERFORM_DATA);
+    const {estimates} = mockWrite(evmMock);
+
+    run();
+    expect(estimates.map(({from}) => from)).toEqual([zeroAddress]);
+  });
+
+  test('estimates as the forwarder when the network sets one', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    evmMock.callContract = checkUpkeepMock(true, PERFORM_DATA);
+    const {estimates, writes} = mockWrite(evmMock);
+
+    expect(run({...NETWORK, forwarder: FORWARDER})).toBe(`actions performed, tx=${TEST_TX_HASH}`);
+    expect(estimates.map(({from}) => from)).toEqual([FORWARDER]);
     expect(writes).toEqual([{receiver: RECEIVER}]);
   });
 

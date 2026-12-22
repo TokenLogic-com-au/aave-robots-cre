@@ -17,8 +17,9 @@ export type UpkeepWorkflowOptions = {
 
 /// The whole workflow of a robot whose receiver decides everything on-chain: on each cron tick
 /// and network, call `checkUpkeep` and, if upkeep is needed, sign its `performData` and write it
-/// to the receiver. Returns what a robot's `workflow.ts` exports. A robot that reads more, logs
-/// events or goes through a router builds on `checkUpkeep.ts` and `network.ts` directly instead.
+/// to the receiver. The write is estimated as the network's `forwarder` if it has one. Returns
+/// what a robot's `workflow.ts` exports. A robot that reads more, logs events or goes through a
+/// router builds on `checkUpkeep.ts` and `network.ts` directly instead.
 export function createUpkeepWorkflow({
   idle,
   done,
@@ -30,7 +31,9 @@ export function createUpkeepWorkflow({
       const performData = shouldSubmit(runtime, evmClient, network.receiver, checkData, label);
       if (!performData) return idle;
 
-      const txHash = submitReport(runtime, evmClient, network.receiver, performData, label);
+      const txHash = submitReport(runtime, evmClient, network.receiver, performData, label, {
+        from: network.forwarder,
+      });
       return txHash ? `${done}, tx=${txHash}` : 'submit skipped';
     });
   };

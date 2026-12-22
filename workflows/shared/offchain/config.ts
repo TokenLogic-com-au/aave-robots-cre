@@ -16,6 +16,9 @@ export const networkSchema = z.object({
   isTestnet: z.boolean().default(false),
   // Empty until the receiver is deployed; the network registers no trigger meanwhile.
   receiver: addressSchema.or(z.literal('')),
+  // Only for a receiver whose `onReport` accepts the forwarder alone: `createUpkeepWorkflow`
+  // estimates the write as this address.
+  forwarder: addressSchema.optional(),
 });
 export type NetworkConfig = z.infer<typeof networkSchema>;
 
