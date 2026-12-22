@@ -8,6 +8,10 @@ import {IWorkflowsBase} from './IWorkflowsBase.sol';
 /// @notice Robot whose `checkUpkeep` reports no upkeep while a Chainlink gas price feed is
 /// above a cap. Deployed without a feed, the robot is not capped.
 interface IGasCappedWorkflowsBase is IWorkflowsBase {
+  /// @notice Emitted at construction with the gas price feed.
+  /// @param gasPriceOracle The gas price feed, or the zero address if the robot is not gas capped.
+  event GasPriceOracleSet(address indexed gasPriceOracle);
+
   /// @notice Emitted when the maximum gas price is updated.
   /// @param maxGasPrice The new maximum gas price, in wei.
   event MaxGasPriceSet(uint256 maxGasPrice);

@@ -54,13 +54,12 @@ contract WorkflowsBaseTest is Test {
     assertEq(performData, hex'beef', 'performData mismatch');
   }
 
-  function test_fuzz_disableAutomation_byOwnerOrGuardian(bool byOwner) public {
-    vm.expectEmit(address(robot));
-    emit IWorkflowsBase.AutomationDisabled(true);
-    vm.prank(byOwner ? owner : guardian);
-    robot.disableAutomation();
+  function test_disableAutomation_byOwner() public {
+    _disableAutomationAs(owner);
+  }
 
-    assertTrue(robot.isDisabled(), 'should be disabled');
+  function test_disableAutomation_byGuardian() public {
+    _disableAutomationAs(guardian);
   }
 
   function test_disableAutomation_revertsWith_OnlyGuardianOrOwnerInvalidCaller() public {
@@ -138,6 +137,15 @@ contract WorkflowsBaseTest is Test {
     vm.expectRevert(IRescuable.OnlyRescueGuardian.selector);
     vm.prank(byGuardian ? guardian : anyone);
     robot.rescueToken(address(1), anyone, 1);
+  }
+
+  function _disableAutomationAs(address caller) internal {
+    vm.expectEmit(address(robot));
+    emit IWorkflowsBase.AutomationDisabled(true);
+    vm.prank(caller);
+    robot.disableAutomation();
+
+    assertTrue(robot.isDisabled(), 'should be disabled');
   }
 
   function _disable() internal {
