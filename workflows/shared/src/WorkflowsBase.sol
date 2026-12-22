@@ -42,15 +42,13 @@ abstract contract WorkflowsBase is IWorkflowsBase, OwnableWithGuardian, Rescuabl
   /// @inheritdoc IWorkflowsBase
   function enableAutomation() external onlyOwner {
     require(_automationDisabled, StateUnchanged());
-    _automationDisabled = false;
-    emit AutomationDisabled(false);
+    _setAutomationDisabled(false);
   }
 
   /// @inheritdoc IWorkflowsBase
   function disableAutomation() external onlyOwnerOrGuardian {
     require(!_automationDisabled, StateUnchanged());
-    _automationDisabled = true;
-    emit AutomationDisabled(true);
+    _setAutomationDisabled(true);
   }
 
   /// @inheritdoc IWorkflowsBase
@@ -78,6 +76,11 @@ abstract contract WorkflowsBase is IWorkflowsBase, OwnableWithGuardian, Rescuabl
   /// @dev Gate checked before `_checkUpkeep`; extensions add conditions through `super`.
   function _isUpkeepAllowed() internal view virtual returns (bool) {
     return !_automationDisabled;
+  }
+
+  function _setAutomationDisabled(bool disabled) internal {
+    _automationDisabled = disabled;
+    emit AutomationDisabled(disabled);
   }
 
   /// @inheritdoc Rescuable

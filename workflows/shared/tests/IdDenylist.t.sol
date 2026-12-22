@@ -22,14 +22,12 @@ contract IdDenylistTest is Test {
     robot = new MockIdDenylistRobot(address(0), 0, owner, guardian);
   }
 
-  function test_fuzz_disableId_byOwnerOrGuardian(bool byOwner, uint256 id) public {
-    vm.expectEmit(address(robot));
-    emit IIdDenylist.IdDisabled(id, true);
-    vm.prank(byOwner ? owner : guardian);
-    robot.disableId(id);
+  function test_fuzz_disableId_byOwner(uint256 id) public {
+    _disableIdAs(owner, id);
+  }
 
-    assertTrue(robot.isIdDisabled(id), 'id should be disabled');
-    assertFalse(robot.isDisabled(), 'robot should stay enabled');
+  function test_fuzz_disableId_byGuardian(uint256 id) public {
+    _disableIdAs(guardian, id);
   }
 
   function test_disableId_revertsWith_OnlyGuardianOrOwnerInvalidCaller() public {
@@ -105,6 +103,16 @@ contract IdDenylistTest is Test {
     robot.disableAutomation();
     vm.expectRevert(IWorkflowsBase.AutomationIsDisabled.selector);
     robot.onReport('', abi.encode(_ids(1, 2, 3)));
+  }
+
+  function _disableIdAs(address caller, uint256 id) internal {
+    vm.expectEmit(address(robot));
+    emit IIdDenylist.IdDisabled(id, true);
+    vm.prank(caller);
+    robot.disableId(id);
+
+    assertTrue(robot.isIdDisabled(id), 'id should be disabled');
+    assertFalse(robot.isDisabled(), 'robot should stay enabled');
   }
 
   function _disable(uint256 id) internal {

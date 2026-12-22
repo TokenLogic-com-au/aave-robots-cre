@@ -31,10 +31,20 @@ contract GasCappedWorkflowsBaseTest is Test {
     assertEq(robot.getMaxGasPrice(), MAX_GAS_PRICE, 'max gas price mismatch');
   }
 
-  function test_constructor_emitsMaxGasPriceSet() public {
+  function test_constructor_emitsEvents() public {
+    vm.expectEmit();
+    emit IGasCappedWorkflowsBase.GasPriceOracleSet(oracle);
     vm.expectEmit();
     emit IGasCappedWorkflowsBase.MaxGasPriceSet(MAX_GAS_PRICE);
     new MockGasCappedRobot(oracle, MAX_GAS_PRICE, owner, guardian);
+  }
+
+  function test_constructor_withoutOracle_emitsEvents() public {
+    vm.expectEmit();
+    emit IGasCappedWorkflowsBase.GasPriceOracleSet(address(0));
+    vm.expectEmit();
+    emit IGasCappedWorkflowsBase.MaxGasPriceSet(0);
+    new MockGasCappedRobot(address(0), 0, owner, guardian);
   }
 
   function test_constructor_withoutOracle_isUncapped() public {
@@ -54,14 +64,12 @@ contract GasCappedWorkflowsBaseTest is Test {
     new MockGasCappedRobot(address(0), MAX_GAS_PRICE, owner, guardian);
   }
 
-  function test_fuzz_setMaxGasPrice_byOwnerOrGuardian(bool byOwner, uint256 maxGasPrice) public {
-    vm.assume(maxGasPrice != 0 && maxGasPrice != MAX_GAS_PRICE);
-    vm.expectEmit(address(robot));
-    emit IGasCappedWorkflowsBase.MaxGasPriceSet(maxGasPrice);
-    vm.prank(byOwner ? owner : guardian);
-    robot.setMaxGasPrice(maxGasPrice);
+  function test_fuzz_setMaxGasPrice_byOwner(uint256 maxGasPrice) public {
+    _setMaxGasPriceAs(owner, maxGasPrice);
+  }
 
-    assertEq(robot.getMaxGasPrice(), maxGasPrice, 'max gas price not updated');
+  function test_fuzz_setMaxGasPrice_byGuardian(uint256 maxGasPrice) public {
+    _setMaxGasPriceAs(guardian, maxGasPrice);
   }
 
   function test_setMaxGasPrice_revertsWith_OnlyGuardianOrOwnerInvalidCaller() public {
@@ -132,6 +140,16 @@ contract GasCappedWorkflowsBaseTest is Test {
     robot.disableAutomation();
     vm.expectRevert(IWorkflowsBase.AutomationIsDisabled.selector);
     robot.onReport('', hex'01');
+  }
+
+  function _setMaxGasPriceAs(address caller, uint256 maxGasPrice) internal {
+    vm.assume(maxGasPrice != 0 && maxGasPrice != MAX_GAS_PRICE);
+    vm.expectEmit(address(robot));
+    emit IGasCappedWorkflowsBase.MaxGasPriceSet(maxGasPrice);
+    vm.prank(caller);
+    robot.setMaxGasPrice(maxGasPrice);
+
+    assertEq(robot.getMaxGasPrice(), maxGasPrice, 'max gas price not updated');
   }
 
   function _mockGasPrice(int256 answer) internal {
