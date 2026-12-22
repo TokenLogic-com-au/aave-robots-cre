@@ -2,9 +2,8 @@ import {describe, expect} from 'bun:test';
 import {TxStatus} from '@chainlink/cre-sdk';
 import {EVM_PB} from '@chainlink/cre-sdk/pb';
 import {EvmMock, newTestRuntime, test} from '@chainlink/cre-sdk/test';
-import {bytesToHex, decodeFunctionData, hexToBytes, zeroAddress, type Hex} from 'viem';
+import {zeroAddress, type Hex} from 'viem';
 
-import {IAaveCREReceiverABI} from '../abi/IAaveCREReceiver';
 import {
   estimateOnReport,
   fitsWriteQuota,
@@ -13,8 +12,16 @@ import {
   submitReport,
 } from '../checkUpkeep';
 import {MAX_WRITE_GAS, WRITE_OVERHEAD_GAS} from '../constants';
-import {getEvmClient} from '../network';
-import {chainSelectorOf, checkUpkeepMock, type CallContractInput} from '../testing/mocks';
+import {
+  chainSelectorOf,
+  checkUpkeepMock,
+  mockWrite,
+  testEvmClient,
+  TEST_REPORT_METADATA,
+  TEST_TX_HASH,
+  writeSuccess,
+  type CallContractInput,
+} from '../testing/mocks';
 
 // Largest estimates with estimate * 64 / 63 + WRITE_OVERHEAD_GAS within the default quota
 // (MAX_WRITE_GAS) and within Ethereum's.
@@ -26,20 +33,9 @@ const CHAIN_SELECTOR = chainSelectorOf(CHAIN_NAME);
 const RECEIVER = '0x1111111111111111111111111111111111111111' as Hex;
 const FORWARDER = '0x2222222222222222222222222222222222222222' as Hex;
 const WORKFLOW_ID = ('0x' + '33'.repeat(32)) as Hex;
-const TX_HASH = ('0xab' + 'cd'.repeat(31)) as Hex;
 const PERFORM_DATA = '0xdeadbeef' as Hex;
 const LABEL = 'test';
-
-type EstimateGasInput = {msg: {from: Uint8Array; to: Uint8Array; data: Uint8Array}};
-type WriteReportInput = {receiver: Uint8Array; gasConfig?: {gasLimit: bigint | string}};
-
-function evmClient() {
-  return getEvmClient({chainName: CHAIN_NAME})!;
-}
-
-function success() {
-  return {txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)};
-}
+const evmClient = () => testEvmClient(CHAIN_NAME);
 
 describe('shouldSubmit', () => {
   test('returns performData when upkeep is needed', () => {
@@ -88,38 +84,26 @@ describe('shouldSubmit', () => {
 
 describe('estimateOnReport', () => {
   test('estimates onReport as the zero address with empty metadata by default', () => {
-    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    let call: {from: Hex; to: Hex; args: readonly unknown[] | undefined} | undefined;
-    evmMock.estimateGas = (req: EstimateGasInput) => {
-      const {functionName, args} = decodeFunctionData({
-        abi: IAaveCREReceiverABI,
-        data: bytesToHex(req.msg.data),
-      });
-      expect(functionName).toBe('onReport');
-      call = {from: bytesToHex(req.msg.from), to: bytesToHex(req.msg.to), args};
-      return {gas: 100_000n};
-    };
+    const {estimates} = mockWrite(EvmMock.testInstance(CHAIN_SELECTOR));
 
     expect(estimateOnReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBe(
       100_000n,
     );
-    expect(call).toEqual({from: zeroAddress, to: RECEIVER, args: ['0x', PERFORM_DATA]});
+    expect(estimates).toEqual([
+      {from: zeroAddress, to: RECEIVER, metadata: '0x', report: PERFORM_DATA},
+    ]);
   });
 
   test('estimates as `from` with `metadata`', () => {
-    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    let call: {from: Hex; args: readonly unknown[] | undefined} | undefined;
-    evmMock.estimateGas = (req: EstimateGasInput) => {
-      const {args} = decodeFunctionData({abi: IAaveCREReceiverABI, data: bytesToHex(req.msg.data)});
-      call = {from: bytesToHex(req.msg.from), args};
-      return {gas: 1n};
-    };
+    const {estimates} = mockWrite(EvmMock.testInstance(CHAIN_SELECTOR));
 
     estimateOnReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL, {
       from: FORWARDER,
       metadata: WORKFLOW_ID,
     });
-    expect(call).toEqual({from: FORWARDER, args: [WORKFLOW_ID, PERFORM_DATA]});
+    expect(estimates).toEqual([
+      {from: FORWARDER, to: RECEIVER, metadata: WORKFLOW_ID, report: PERFORM_DATA},
+    ]);
   });
 
   test('returns null and logs when the estimate reverts', () => {
@@ -150,91 +134,63 @@ describe('fitsWriteQuota', () => {
 
 describe('submitReport', () => {
   test('writes the report to the receiver with the DON default gas limit and returns the tx hash', () => {
-    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    evmMock.estimateGas = () => ({gas: ETHEREUM_MAX_ESTIMATE});
-    let write: WriteReportInput | undefined;
-    evmMock.writeReport = (req: WriteReportInput) => {
-      write = req;
-      return success();
-    };
+    const {writes} = mockWrite(EvmMock.testInstance(CHAIN_SELECTOR), {gas: ETHEREUM_MAX_ESTIMATE});
 
     expect(submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBe(
-      TX_HASH,
+      TEST_TX_HASH,
     );
-    expect(bytesToHex(write!.receiver)).toBe(RECEIVER);
-    expect(write!.gasConfig).toBeUndefined();
+    expect(writes).toEqual([{receiver: RECEIVER}]);
   });
 
-  test('estimates as `from` with `metadata` and writes with a custom gas limit', () => {
-    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    let from: Hex | undefined;
-    evmMock.estimateGas = (req: EstimateGasInput) => {
-      from = bytesToHex(req.msg.from);
-      return {gas: 1n};
-    };
-    let gasLimit: bigint | undefined;
-    evmMock.writeReport = (req: WriteReportInput) => {
-      gasLimit = BigInt(req.gasConfig!.gasLimit);
-      return success();
-    };
+  test('estimates as `from` with the signed report metadata and writes with a custom gas limit', () => {
+    const {estimates, writes} = mockWrite(EvmMock.testInstance(CHAIN_SELECTOR));
 
     submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL, {
       from: FORWARDER,
-      metadata: WORKFLOW_ID,
       gasLimit: 5_000_000n,
     });
-    expect(from).toBe(FORWARDER);
-    expect(gasLimit).toBe(5_000_000n);
+    expect(estimates).toEqual([
+      {from: FORWARDER, to: RECEIVER, metadata: TEST_REPORT_METADATA, report: PERFORM_DATA},
+    ]);
+    expect(writes).toEqual([{receiver: RECEIVER, gasLimit: 5_000_000n}]);
   });
 
   test('skips the write when the estimate reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    const {writes} = mockWrite(evmMock);
     evmMock.estimateGas = () => {
       throw new Error('stale');
     };
-    let written = false;
-    evmMock.writeReport = () => {
-      written = true;
-      return success();
-    };
 
     expect(submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
-    expect(written).toBe(false);
+    expect(writes).toEqual([]);
   });
 
   test('skips the write and logs when the estimate exceeds the quota', () => {
-    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    evmMock.estimateGas = () => ({gas: ETHEREUM_MAX_ESTIMATE + 1n});
-    let written = false;
-    evmMock.writeReport = () => {
-      written = true;
-      return success();
-    };
+    const {writes} = mockWrite(EvmMock.testInstance(CHAIN_SELECTOR), {
+      gas: ETHEREUM_MAX_ESTIMATE + 1n,
+    });
 
     const runtime = newTestRuntime();
     expect(submitReport(runtime, evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
-    expect(written).toBe(false);
+    expect(writes).toEqual([]);
     expect(runtime.getLogs().some((l) => l.includes('exceeds max write gas'))).toBe(true);
   });
 
   test('applies the default quota on chains Chainlink did not raise', () => {
     const avalanche = 'avalanche-mainnet';
-    const evmMock = EvmMock.testInstance(chainSelectorOf(avalanche));
-    evmMock.estimateGas = () => ({gas: MAX_ESTIMATE + 1n});
-    let written = false;
-    evmMock.writeReport = () => {
-      written = true;
-      return success();
-    };
+    const {writes} = mockWrite(EvmMock.testInstance(chainSelectorOf(avalanche)), {
+      gas: MAX_ESTIMATE + 1n,
+    });
 
-    const client = getEvmClient({chainName: avalanche})!;
+    const client = testEvmClient(avalanche);
     expect(submitReport(newTestRuntime(), client, RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
-    expect(written).toBe(false);
+    expect(writes).toEqual([]);
   });
 
   test('returns null and logs when the tx fails', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    evmMock.estimateGas = () => ({gas: 1n});
+    mockWrite(evmMock);
     evmMock.writeReport = () => ({txStatus: TxStatus.REVERTED, errorMessage: 'out of gas'});
 
     const runtime = newTestRuntime();
@@ -244,7 +200,7 @@ describe('submitReport', () => {
 
   test('returns null and logs when the tx has no hash', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    evmMock.estimateGas = () => ({gas: 1n});
+    mockWrite(evmMock);
     evmMock.writeReport = () => ({txStatus: TxStatus.SUCCESS, txHash: new Uint8Array()});
 
     const runtime = newTestRuntime();
@@ -254,16 +210,16 @@ describe('submitReport', () => {
 
   test('returns null and logs when onReport reverts inside the forwarder tx', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    evmMock.estimateGas = () => ({gas: 1n});
+    mockWrite(evmMock);
     evmMock.writeReport = () => ({
-      ...success(),
+      ...writeSuccess(),
       receiverContractExecutionStatus: EVM_PB.ReceiverContractExecutionStatus.REVERTED,
     });
 
     const runtime = newTestRuntime();
     expect(submitReport(runtime, evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
-    expect(runtime.getLogs().some((l) => l.includes(`onReport reverted in tx ${TX_HASH}`))).toBe(
-      true,
-    );
+    expect(
+      runtime.getLogs().some((l) => l.includes(`onReport reverted in tx ${TEST_TX_HASH}`)),
+    ).toBe(true);
   });
 });

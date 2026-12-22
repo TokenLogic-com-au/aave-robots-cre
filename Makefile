@@ -1,10 +1,7 @@
 -include .env
 
-# Every offchain package (shared + one per robot), so a new robot needs no Makefile or CI change.
-OFFCHAIN := $(patsubst workflows/%/offchain/package.json,%,$(wildcard workflows/*/offchain/package.json))
-
 update :; forge update
-install :; forge install && npm install && for pkg in $(OFFCHAIN); do npm --prefix workflows/$$pkg/offchain install || exit 1; done
+install :; forge install && npm install
 
 build :; forge build --sizes
 test :; forge test -vvv --ffi
@@ -12,13 +9,57 @@ test-unit :; forge test --no-match-contract 'Fork' -vvv
 test-fork :; forge test --match-contract 'Fork' -vvv --ffi
 gas-snapshot :; forge snapshot --match-contract 'FeeSharesMinter'
 
-generate-abis :; npm run generate-abis
+check-abis :; npm run check-abis
 
-# make typecheck-<robot> / test-offchain-<robot> (`shared` for the shared helpers), or `-all`.
-typecheck-all :; for pkg in $(OFFCHAIN); do (cd workflows/$$pkg/offchain && npm run typecheck) || exit 1; done
-test-offchain-all :; for pkg in $(OFFCHAIN); do (cd workflows/$$pkg/offchain && npm test) || exit 1; done
-typecheck-% :; cd workflows/$*/offchain && npm run typecheck
-test-offchain-% :; cd workflows/$*/offchain && npm test
+# Offchain: the root package covers the shared helpers and every robot, so a new robot needs no
+# Makefile or CI change. `make test-offchain-<robot>` runs one robot (`shared` for the helpers).
+typecheck :; npm run typecheck
+test-offchain :; npm test
+test-offchain-% :; bun test ./workflows/$*
+
+# ------------------------------------------------------------------------------------------
+# CRE workflows: simulate, deploy, activate, pause, delete
+#
+# Every command needs two things:
+#   job     the robot's folder under workflows/         e.g. fee-shares-minter
+#   target  a target of its offchain/workflow.yaml      e.g. devnet-settings
+#
+# Examples:
+#   make cre-simulate job=fee-shares-minter target=devnet-settings
+#   make cre-deploy   job=fee-shares-minter target=production-settings
+#   make cre-deploy   job=fee-shares-minter target=production-settings unsigned=1
+#   make cre-activate job=fee-shares-minter target=production-settings
+#   make cre-pause    job=fee-shares-minter target=production-settings
+#   make cre-delete   job=fee-shares-minter target=production-settings
+#
+# `unsigned=1` on cre-deploy, and cre-activate / cre-pause / cre-delete always, only print the
+# transaction for the owner Safe to send. They send nothing themselves.
+#
+# cre-simulate runs the workflow's first trigger. Add trigger=1 for the second, and so on.
+# ------------------------------------------------------------------------------------------
+
+# The part every command shares: which workflow, where project.yaml and .env are, which target.
+# The commands run inside workflows/, so the paths are relative to it.
+CRE_WORKFLOW = ./$(job)/offchain --project-root=. --env=../.env --target=$(target)
+
+# Stops with a usage line when job or target is missing.
+cre-check:
+	@test -n "$(job)" -a -n "$(target)" || { echo "Usage: make $(MAKECMDGOALS) job=<robot> target=<target>"; exit 1; }
+
+cre-simulate: cre-check
+	cd workflows && cre workflow simulate $(CRE_WORKFLOW) --non-interactive --trigger-index=$(or $(trigger),0)
+
+cre-deploy: cre-check
+	cd workflows && cre workflow deploy $(CRE_WORKFLOW) $(if $(unsigned),--unsigned)
+
+cre-activate: cre-check
+	cd workflows && cre workflow activate $(CRE_WORKFLOW) --unsigned --yes
+
+cre-pause: cre-check
+	cd workflows && cre workflow pause $(CRE_WORKFLOW) --unsigned --yes
+
+cre-delete: cre-check
+	cd workflows && cre workflow delete $(CRE_WORKFLOW) --unsigned --yes
 
 # `cast wallet import <name>` first, then set ACCOUNT_NAME in .env.
 deploy-account :; forge script ${contract} --rpc-url ${chain} --account ${ACCOUNT_NAME} -vvvv --slow $(if ${dry},,--verify ${verifier} --broadcast)
