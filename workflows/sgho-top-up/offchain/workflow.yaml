@@ -1,0 +1,10 @@
+# ==========================================================================
+# CRE WORKFLOW SETTINGS — sGHO top-up
+# ==========================================================================
+sgho-top-up-production-settings:
+  user-workflow:
+    workflow-name: "sgho-top-up"
+  workflow-artifacts:
+    workflow-path: "./main.ts"
+    config-path: "./config.production.json"
+    secrets-path: ""
