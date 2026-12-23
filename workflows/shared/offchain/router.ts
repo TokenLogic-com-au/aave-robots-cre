@@ -7,7 +7,7 @@ import {read} from './evm';
 // What a routed job reads from its executor (`IExecutorBase`) and router (`IAutomationRouter`).
 const EXECUTOR_ABI = parseAbi(['function ROUTER() view returns (address)']);
 const ROUTER_ABI = parseAbi([
-  'function FORWARDER() view returns (address)',
+  'function forwarder() view returns (address)',
   'function CHAIN_SELECTOR() view returns (uint64)',
 ]);
 
@@ -67,7 +67,7 @@ export function submitRoutedReport<TConfig>(
   const forwarder = read(runtime, evmClient, {
     abi: ROUTER_ABI,
     address: router,
-    functionName: 'FORWARDER',
+    functionName: 'forwarder',
   });
   const chainSelector = read(runtime, evmClient, {
     abi: ROUTER_ABI,

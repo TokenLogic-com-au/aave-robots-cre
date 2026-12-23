@@ -6,9 +6,10 @@ This repo is the long-term home for **all** Aave CRE automations. Each robot liv
 
 ## Robots
 
-| Robot           | Folder                                                       | What it does                                                                       |
-| --------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| FeeSharesMinter | [`workflows/fee-shares-minter`](workflows/fee-shares-minter) | Mints accrued fee shares on Aave v4 hubs once a configurable threshold is crossed. |
+| Robot            | Folder                                                       | What it does                                                                       |
+| ---------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| FeeSharesMinter  | [`workflows/fee-shares-minter`](workflows/fee-shares-minter) | Mints accrued fee shares on Aave v4 hubs once a configurable threshold is crossed. |
+| AutomationRouter | [`workflows/automation-router`](workflows/automation-router) | Not a robot: the CRE entry point of a chain for the jobs that need a permission.   |
 
 See each robot's README for the contract design, test instructions, deploy flow and CRE workflow config.
 
@@ -83,7 +84,7 @@ To use another contract, add `abi/<Contract>.ts` exporting `<Contract>ABI` with 
 
 A job whose call needs a role does not receive reports itself. The forwarder delivers the report to the chain's router, which checks that it comes from the workflow the job expects and passes its payload on to the job's executor. The executor inherits [`ExecutorBase`](workflows/shared/src/ExecutorBase.sol): it takes the router in its constructor, accepts `execute(payload)` from the router only, and implements `_execute`. It holds the job's one permission and nothing else: no owner, guardian or automation switch of its own, since stopping a job is done on the router or by revoking the role.
 
-The router contract is not in this repo yet; it arrives with the first job that uses it. Off-chain, [`router.ts`](workflows/shared/offchain/router.ts) already has the report envelope and the write (`submitRoutedReport`).
+The router is the [`AutomationRouter`](workflows/automation-router), one per chain. Its README lists the checks it makes on a report and how routes are managed. Off-chain, [`router.ts`](workflows/shared/offchain/router.ts) has the report envelope and the write (`submitRoutedReport`).
 
 ## Workflow ownership
 

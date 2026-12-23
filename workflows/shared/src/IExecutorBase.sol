@@ -11,7 +11,7 @@ interface IExecutorBase is IExecutor {
   error ZeroAddress();
 
   /// @notice Thrown when `execute` is not called by the router.
-  error InvalidSender(address sender);
+  error InvalidRouter();
 
   /// @notice The router allowed to call `execute`.
   function ROUTER() external view returns (address);

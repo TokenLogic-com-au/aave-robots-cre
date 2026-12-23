@@ -9,7 +9,7 @@ import {AggregatorInterface} from 'aave-v3-origin/contracts/dependencies/chainli
 import {IWorkflowsBase} from 'aave-cre/IWorkflowsBase.sol';
 import {IGasCappedWorkflowsBase} from 'aave-cre/IGasCappedWorkflowsBase.sol';
 
-import {MockGasCappedRobot} from './helpers/MockRobots.sol';
+import {MockGasCappedRobot} from './mocks/MockRobots.sol';
 
 contract GasCappedWorkflowsBaseTest is Test {
   uint256 internal constant MAX_GAS_PRICE = 150 gwei;
@@ -32,7 +32,7 @@ contract GasCappedWorkflowsBaseTest is Test {
   }
 
   function test_constructor_emitsMaxGasPriceSet() public {
-    vm.expectEmit();
+    vm.expectEmit(true, true, true, true);
     emit IGasCappedWorkflowsBase.MaxGasPriceSet(MAX_GAS_PRICE);
     new MockGasCappedRobot(oracle, MAX_GAS_PRICE, owner, guardian);
   }
@@ -56,7 +56,7 @@ contract GasCappedWorkflowsBaseTest is Test {
 
   function test_fuzz_setMaxGasPrice_byOwnerOrGuardian(bool byOwner, uint256 maxGasPrice) public {
     vm.assume(maxGasPrice != 0 && maxGasPrice != MAX_GAS_PRICE);
-    vm.expectEmit(address(robot));
+    vm.expectEmit(true, true, true, true, address(robot));
     emit IGasCappedWorkflowsBase.MaxGasPriceSet(maxGasPrice);
     vm.prank(byOwner ? owner : guardian);
     robot.setMaxGasPrice(maxGasPrice);
@@ -122,7 +122,7 @@ contract GasCappedWorkflowsBaseTest is Test {
 
   function test_onReport_ignoresGasPriceCap() public {
     _mockGasPrice(int256(MAX_GAS_PRICE + 1));
-    vm.expectEmit(address(robot));
+    vm.expectEmit(true, true, true, true, address(robot));
     emit MockGasCappedRobot.Reported(hex'01');
     robot.onReport('', hex'01');
   }

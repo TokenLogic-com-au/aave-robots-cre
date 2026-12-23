@@ -12,8 +12,8 @@ import {IReceiver} from 'aave-cre/IReceiver.sol';
 import {IAaveCREReceiver} from 'aave-cre/IAaveCREReceiver.sol';
 import {IWorkflowsBase} from 'aave-cre/IWorkflowsBase.sol';
 
-import {MockRobot} from './helpers/MockRobots.sol';
-import {MockToken} from './helpers/MockToken.sol';
+import {MockRobot} from './mocks/MockRobots.sol';
+import {MockToken} from './mocks/MockToken.sol';
 
 contract WorkflowsBaseTest is Test {
   MockRobot internal robot;
@@ -42,7 +42,7 @@ contract WorkflowsBaseTest is Test {
   }
 
   function test_onReport_forwardsToRobot() public {
-    vm.expectEmit(address(robot));
+    vm.expectEmit(true, true, true, true, address(robot));
     emit MockRobot.Reported(hex'aa', hex'bb');
     vm.prank(anyone);
     robot.onReport(hex'aa', hex'bb');
@@ -55,7 +55,7 @@ contract WorkflowsBaseTest is Test {
   }
 
   function test_fuzz_disableAutomation_byOwnerOrGuardian(bool byOwner) public {
-    vm.expectEmit(address(robot));
+    vm.expectEmit(true, true, true, true, address(robot));
     emit IWorkflowsBase.AutomationDisabled(true);
     vm.prank(byOwner ? owner : guardian);
     robot.disableAutomation();
@@ -80,7 +80,7 @@ contract WorkflowsBaseTest is Test {
 
   function test_enableAutomation_byOwner() public {
     _disable();
-    vm.expectEmit(address(robot));
+    vm.expectEmit(true, true, true, true, address(robot));
     emit IWorkflowsBase.AutomationDisabled(false);
     vm.prank(owner);
     robot.enableAutomation();

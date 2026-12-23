@@ -21,7 +21,7 @@ abstract contract ExecutorBase is IExecutorBase {
 
   /// @inheritdoc IExecutor
   function execute(bytes calldata payload) external {
-    require(msg.sender == ROUTER, InvalidSender(msg.sender));
+    require(msg.sender == ROUTER, InvalidRouter());
     _execute(payload);
   }
 

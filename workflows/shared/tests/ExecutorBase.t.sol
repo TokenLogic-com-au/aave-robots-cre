@@ -5,7 +5,7 @@ import {Test} from 'forge-std/Test.sol';
 
 import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
 
-import {MockExecutor} from './helpers/MockExecutor.sol';
+import {MockExecutor} from './mocks/MockExecutor.sol';
 
 contract ExecutorBaseTest is Test {
   MockExecutor internal executor;
@@ -26,15 +26,15 @@ contract ExecutorBaseTest is Test {
   }
 
   function test_execute_forwardsToExecutor() public {
-    vm.expectEmit(address(executor));
+    vm.expectEmit(true, true, true, true, address(executor));
     emit MockExecutor.Executed(hex'beef');
     vm.prank(router);
     executor.execute(hex'beef');
   }
 
-  function test_fuzz_execute_revertsWith_InvalidSender(address sender) public {
+  function test_fuzz_execute_revertsWith_InvalidRouter(address sender) public {
     vm.assume(sender != router);
-    vm.expectRevert(abi.encodeWithSelector(IExecutorBase.InvalidSender.selector, sender));
+    vm.expectRevert(IExecutorBase.InvalidRouter.selector);
     vm.prank(sender);
     executor.execute(hex'beef');
   }

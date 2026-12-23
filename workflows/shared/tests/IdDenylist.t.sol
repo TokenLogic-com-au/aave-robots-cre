@@ -9,7 +9,7 @@ import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/
 import {IWorkflowsBase} from 'aave-cre/IWorkflowsBase.sol';
 import {IIdDenylist} from 'aave-cre/IIdDenylist.sol';
 
-import {MockIdDenylistRobot} from './helpers/MockRobots.sol';
+import {MockIdDenylistRobot} from './mocks/MockRobots.sol';
 
 contract IdDenylistTest is Test {
   MockIdDenylistRobot internal robot;
@@ -23,7 +23,7 @@ contract IdDenylistTest is Test {
   }
 
   function test_fuzz_disableId_byOwnerOrGuardian(bool byOwner, uint256 id) public {
-    vm.expectEmit(address(robot));
+    vm.expectEmit(true, true, true, true, address(robot));
     emit IIdDenylist.IdDisabled(id, true);
     vm.prank(byOwner ? owner : guardian);
     robot.disableId(id);
@@ -49,7 +49,7 @@ contract IdDenylistTest is Test {
 
   function test_enableId_byOwner() public {
     _disable(1);
-    vm.expectEmit(address(robot));
+    vm.expectEmit(true, true, true, true, address(robot));
     emit IIdDenylist.IdDisabled(1, false);
     vm.prank(owner);
     robot.enableId(1);
