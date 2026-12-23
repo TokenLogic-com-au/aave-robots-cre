@@ -50,32 +50,32 @@ jobs:
           submodules: recursive
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "26"
+      # Bun 1.5 refuses the in-place bundle the cre-sdk 1.6.0 workflow compiler does.
       - uses: oven-sh/setup-bun@v2
-      - name: Install shared offchain deps
-        working-directory: workflows/shared/offchain
+        with:
+          bun-version: "1.4.0"
+      - name: Install deps
         run: npm ci
-      - name: Install workflow deps
-        working-directory: workflows/fee-shares-minter/offchain
-        run: npm ci
-      - name: Typecheck
-        working-directory: workflows/fee-shares-minter/offchain
+      - name: Typecheck every offchain workflow
         run: npm run typecheck
-      - name: Offchain tests
-        working-directory: workflows/fee-shares-minter/offchain
-        run: bun test
+      - name: Test every offchain workflow
+        run: npm test
 
-  abis-up-to-date:
+  abis-match-solidity:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - uses: foundry-rs/foundry-toolchain@v1
-      - name: Regenerate ABIs and verify no diff
-        run: |
-          npm run generate-abis
-          git diff --exit-code -- workflows/shared/offchain/abi || {
-            echo "Checked-in ABIs are stale. Run 'npm run generate-abis' and commit the result." >&2
-            exit 1
-          }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.0"
+      - name: Install deps
+        run: npm ci
+      - name: Check the offchain ABIs against the Solidity build
+        run: npm run check-abis

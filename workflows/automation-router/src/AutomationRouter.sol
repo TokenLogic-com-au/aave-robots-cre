@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: BUSL-1.1
+pragma solidity 0.8.28;
+
+import {OwnableWithGuardian} from 'solidity-utils/contracts/access-control/OwnableWithGuardian.sol';
+import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
+
+import {IReceiver} from 'aave-cre/IReceiver.sol';
+import {IExecutor} from 'aave-cre/IExecutor.sol';
+import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
+import {IAutomationRouter} from './IAutomationRouter.sol';
+
+/// @title AutomationRouter
+/// @author TokenLogic
+/// @notice One per chain, shared by every privileged job. Each route accepts the reports of one
+/// workflow and passes their payload to one executor, which holds the job's permission.
+/// @dev Executors only ever see calls from this router, so it is the one contract tied to
+/// Chainlink CRE. If Chainlink replaces its forwarder, the owner calls `setForwarder`: no
+/// executor is redeployed and no role is regranted.
+contract AutomationRouter is IAutomationRouter, OwnableWithGuardian {
+  // Report metadata, with each field's length in bytes: workflow id (32), workflow name (10),
+  // workflow owner (20), then in production the report id (2). The constants are the offsets
+  // each field ends at.
+  uint256 internal constant WORKFLOW_ID_END = 32;
+  uint256 internal constant WORKFLOW_NAME_END = 42;
+  uint256 internal constant WORKFLOW_OWNER_END = 62;
+
+  /// @inheritdoc IAutomationRouter
+  uint64 public immutable override CHAIN_SELECTOR;
+
+  address internal _forwarder;
+  bool internal _paused;
+
+  mapping(bytes32 routeId => Route) internal _routes;
+
+  /// @param forwarder_ The CRE forwarder allowed to call `onReport`.
+  /// @param chainSelector_ The CRE chain selector of this chain.
+  /// @param initialOwner_ The address of the initial owner.
+  /// @param initialGuardian_ The address of the initial guardian.
+  constructor(
+    address forwarder_,
+    uint64 chainSelector_,
+    address initialOwner_,
+    address initialGuardian_
+  ) OwnableWithGuardian(initialOwner_, initialGuardian_) {
+    require(initialGuardian_ != address(0), ZeroAddress());
+    require(chainSelector_ != 0, InvalidChainSelector(chainSelector_));
+
+    CHAIN_SELECTOR = chainSelector_;
+    _setForwarder(forwarder_);
+  }
+
+  /// @inheritdoc IReceiver
+  function onReport(bytes calldata metadata, bytes calldata report) external {
+    require(msg.sender == _forwarder, InvalidForwarder());
+    require(!_paused, RouterIsPaused());
+
+    (bytes32 routeId, uint64 chainSelector, uint40 slotTimestamp, bytes memory payload) = abi
+      .decode(report, (bytes32, uint64, uint40, bytes));
+
+    require(chainSelector == CHAIN_SELECTOR, InvalidChainSelector(chainSelector));
+
+    Route storage route = _routes[routeId];
+
+    require(route.executor != address(0), UnknownRoute(routeId));
+    require(!route.paused, RouteIsPaused(routeId));
+
+    _validateWorkflow(routeId, route, metadata);
+
+    require(
+      slotTimestamp > route.lastSlotTimestamp,
+      StaleReport(routeId, slotTimestamp, route.lastSlotTimestamp)
+    );
+
+    require(slotTimestamp <= block.timestamp, FutureReport(routeId, slotTimestamp));
+
+    require(
+      block.timestamp - slotTimestamp <= route.maxReportAge,
+      ExpiredReport(routeId, slotTimestamp, route.maxReportAge)
+    );
+
+    route.lastSlotTimestamp = slotTimestamp;
+
+    IExecutor(route.executor).execute(payload);
+    emit ReportExecuted(routeId, slotTimestamp);
+  }
+
+  /// @inheritdoc IAutomationRouter
+  function setRoute(
+    bytes32 routeId,
+    bytes32 workflowId,
+    address workflowOwner,
+    bytes10 workflowName,
+    address executor,
+    uint40 maxReportAge
+  ) external onlyOwner {
+    require(
+      workflowId != bytes32(0) &&
+        workflowOwner != address(0) &&
+        workflowName != bytes10(0) &&
+        executor != address(0) &&
+        maxReportAge != 0,
+      InvalidRoute()
+    );
+
+    require(_routes[routeId].executor == address(0), RouteAlreadySet(routeId));
+    require(IExecutorBase(executor).ROUTER() == address(this), InvalidExecutor(executor));
+
+    _routes[routeId] = Route({
+      workflowId: workflowId,
+      workflowOwner: workflowOwner,
+      workflowName: workflowName,
+      executor: executor,
+      lastSlotTimestamp: uint40(block.timestamp),
+      maxReportAge: maxReportAge,
+      paused: false
+    });
+
+    emit RouteSet(routeId, workflowId, workflowOwner, workflowName, executor, maxReportAge);
+  }
+
+  /// @inheritdoc IAutomationRouter
+  function removeRoute(bytes32 routeId) external onlyOwner {
+    require(_routes[routeId].executor != address(0), UnknownRoute(routeId));
+
+    delete _routes[routeId];
+
+    emit RouteRemoved(routeId);
+  }
+
+  /// @inheritdoc IAutomationRouter
+  function setForwarder(address forwarder_) external onlyOwner {
+    _setForwarder(forwarder_);
+  }
+
+  /// @inheritdoc IAutomationRouter
+  function pauseRoute(bytes32 routeId) external onlyOwnerOrGuardian {
+    _setRoutePaused(routeId, true);
+  }
+
+  /// @inheritdoc IAutomationRouter
+  function unpauseRoute(bytes32 routeId) external onlyOwner {
+    _setRoutePaused(routeId, false);
+  }
+
+  /// @inheritdoc IAutomationRouter
+  function pause() external onlyOwnerOrGuardian {
+    _setPaused(true);
+  }
+
+  /// @inheritdoc IAutomationRouter
+  function unpause() external onlyOwner {
+    _setPaused(false);
+  }
+
+  /// @inheritdoc IAutomationRouter
+  function getRoute(bytes32 routeId) external view returns (Route memory) {
+    return _routes[routeId];
+  }
+
+  /// @inheritdoc IAutomationRouter
+  function isPaused() external view returns (bool) {
+    return _paused;
+  }
+
+  /// @inheritdoc IAutomationRouter
+  function forwarder() external view returns (address) {
+    return _forwarder;
+  }
+
+  /// @inheritdoc IERC165
+  function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
+    return interfaceId == type(IReceiver).interfaceId || interfaceId == type(IERC165).interfaceId;
+  }
+
+  /// @dev Reverts if the workflow in the report metadata is not the workflow of the route.
+  /// @param routeId The id of the route.
+  /// @param route The route.
+  /// @param metadata The report metadata, as passed to `onReport`.
+  function _validateWorkflow(
+    bytes32 routeId,
+    Route storage route,
+    bytes calldata metadata
+  ) internal view {
+    require(metadata.length >= WORKFLOW_OWNER_END, InvalidMetadataLength(metadata.length));
+
+    bytes32 workflowId = bytes32(metadata[:WORKFLOW_ID_END]);
+    bytes10 workflowName = bytes10(metadata[WORKFLOW_ID_END:WORKFLOW_NAME_END]);
+    address workflowOwner = address(bytes20(metadata[WORKFLOW_NAME_END:WORKFLOW_OWNER_END]));
+
+    require(
+      workflowId == route.workflowId &&
+        workflowName == route.workflowName &&
+        workflowOwner == route.workflowOwner,
+      InvalidWorkflow(routeId, workflowId, workflowName, workflowOwner)
+    );
+  }
+
+  /// @dev Updates the CRE forwarder.
+  /// @param forwarder_ The address of the new forwarder.
+  function _setForwarder(address forwarder_) internal {
+    require(forwarder_ != address(0), ZeroAddress());
+    _forwarder = forwarder_;
+
+    emit ForwarderSet(forwarder_);
+  }
+
+  /// @dev Updates the pause state of a route.
+  /// @param routeId The id of the route.
+  /// @param paused True to pause the route, false to unpause it.
+  function _setRoutePaused(bytes32 routeId, bool paused) internal {
+    Route storage route = _routes[routeId];
+    require(route.executor != address(0), UnknownRoute(routeId));
+    require(route.paused != paused, StateUnchanged());
+    route.paused = paused;
+
+    emit RoutePaused(routeId, paused);
+  }
+
+  /// @dev Updates the pause state of the router.
+  /// @param paused True to pause the router, false to unpause it.
+  function _setPaused(bool paused) internal {
+    require(_paused != paused, StateUnchanged());
+    _paused = paused;
+
+    emit Paused(paused);
+  }
+}

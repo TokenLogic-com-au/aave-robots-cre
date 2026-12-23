@@ -1,64 +1,61 @@
 # FeeSharesMinter — CRE workflow
 
-Off-chain workflow that drives the [`FeeSharesMinter`](../src/FeeSharesMinter.sol) on-chain robot. On every cron tick, for each configured `(minter, hub, assetId)` target:
+Off-chain workflow that drives the [`FeeSharesMinter`](../src/FeeSharesMinter.sol) on-chain robot. On every cron tick, for each network with a `minter` and each Aave v4 hub of that network:
 
-1. Call `checkUpkeep(abi.encode(hub, assetId))` on the robot.
-2. If `upkeepNeeded === true`, estimate gas for `onReport` (skip on revert).
-3. Sign the returned `performData` and call `writeReport(receiver=minter, report)`.
+1. Read the hub's asset count.
+2. Call `checkUpkeep` on the robot with every `(hub, assetId)` pair of the hub. It returns the pairs that can be minted now.
+3. If there are any, estimate gas for `onReport` (skip on revert), sign the returned `performData` and call `writeReport(receiver=minter, report)`: one transaction mints them all.
+4. Read the receipt and log each `MintFeeShares` event.
 
 Because `FeeSharesMinter.onReport` is **permissionless**, no `MailboxCRE` intermediary is needed — the report is delivered directly to the robot.
 
-The on-chain ABI is sourced from a checked-in `as const` TypeScript file at [`workflows/shared/offchain/abi/IAaveCREReceiver.ts`](../../shared/offchain/abi/IAaveCREReceiver.ts), generated from the Solidity interface via `npm run generate-abis` at the repo root. The TS code never re-declares ABIs — when the interface changes, regenerate and commit.
+The on-chain ABIs come from the small hand-written files in [`workflows/shared/offchain/abi/`](../../shared/offchain/abi), which hold only the signatures the workflows use. `npm run check-abis` at the repo root checks them against the Solidity build — when an interface changes, update the signature there.
 
 ## Config schema
 
 ```jsonc
 {
-  "schedule": "*/5 * * * *",
+  "schedule": "0 11 * * *",
   "evms": [
     {
       "chainName": "ethereum-mainnet",
-      "targets": [
-        {
-          "minter": "0x...", // deployed FeeSharesMinter address
-          "hub": "0x...", // Aave V4 Hub to mint on (e.g. CORE_HUB)
-          "assetId": 0, // asset id within that Hub
-        },
-      ],
+      "isTestnet": false,
+      "minter": "0x...", // deployed FeeSharesMinter; while empty the network registers no trigger
     },
   ],
 }
 ```
 
-Add one entry to `targets` per `(hub, assetId)` pair you want to monitor. The same workflow handles multiple targets and multiple chains.
+Hubs and assets are not configured here. The hubs of a network come from the address book, through `hubsFor` in [`shared/offchain/addresses.ts`](../../shared/offchain/addresses.ts) (the three Ethereum v4 hubs today), with one cron trigger per hub; the assets are every asset id of the hub. Which of them mint is decided on-chain, by the thresholds set on the minter.
 
 ## Local commands
 
+From the repo root, whose package covers every workflow:
+
 ```bash
-# install offchain deps (uses repo-root .npmrc — 7-day maturity gate + exact pins)
-cd workflows/fee-shares-minter/offchain
-npm install
-npm run typecheck
+make install                          # once
+make typecheck
+make test-offchain-fee-shares-minter
 ```
 
 ## Simulate / deploy
 
-Run from the repository's `workflows/` directory (where `project.yaml` lives):
+From the repo root (the targets run the CRE CLI in `workflows/`, where `project.yaml` lives):
 
 ```bash
-cre workflow simulate ./fee-shares-minter/offchain --target=staging-settings
-cre workflow deploy   ./fee-shares-minter/offchain --target=production-settings
+make cre-simulate job=fee-shares-minter target=devnet-settings
+make cre-deploy   job=fee-shares-minter target=production-settings
 ```
 
 ## Unsigned transactions (governance / multisig)
 
-`npm run` shortcuts live in [`offchain/package.json`](./package.json) (run from this folder). The `:unsigned` variants pass `--unsigned`, which **prints the raw transaction instead of broadcasting it** — nothing is signed or sent on-chain:
+`unsigned=1` on `cre-deploy`, and always `cre-activate` / `cre-pause` / `cre-delete`, pass `--unsigned`, which **prints the raw transaction instead of broadcasting it** — nothing is signed or sent on-chain:
 
 ```bash
-npm run deploy:production:unsigned     # upsert (register/update)
-npm run activate:production:unsigned
-npm run pause:production:unsigned
-npm run delete:production:unsigned
+make cre-deploy   job=fee-shares-minter target=production-settings unsigned=1   # upsert (register/update)
+make cre-activate job=fee-shares-minter target=production-settings
+make cre-pause    job=fee-shares-minter target=production-settings
+make cre-delete   job=fee-shares-minter target=production-settings
 ```
 
 Prerequisites and caveats:
