@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 import {OwnableWithGuardian} from 'solidity-utils/contracts/access-control/OwnableWithGuardian.sol';
 import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
+import {ReentrancyGuardTransient} from 'openzeppelin-contracts/contracts/utils/ReentrancyGuardTransient.sol';
 
 import {IReceiver} from 'aave-cre/IReceiver.sol';
 import {IExecutor} from 'aave-cre/IExecutor.sol';
@@ -16,7 +17,7 @@ import {IAutomationRouter} from './IAutomationRouter.sol';
 /// @dev Executors only ever see calls from this router, so it is the one contract tied to
 /// Chainlink CRE. If Chainlink replaces its forwarder, the owner calls `setForwarder`: no
 /// executor is redeployed and no role is regranted.
-contract AutomationRouter is IAutomationRouter, OwnableWithGuardian {
+contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyGuardTransient {
   // Report metadata, with each field's length in bytes: workflow id (32), workflow name (10),
   // workflow owner (20), then in production the report id (2). The constants are the offsets
   // each field ends at.
@@ -50,7 +51,7 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian {
   }
 
   /// @inheritdoc IReceiver
-  function onReport(bytes calldata metadata, bytes calldata report) external {
+  function onReport(bytes calldata metadata, bytes calldata report) external nonReentrant {
     require(msg.sender == _forwarder, InvalidForwarder());
     require(!_paused, RouterIsPaused());
 
@@ -94,7 +95,8 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian {
     uint40 maxReportAge
   ) external onlyOwner {
     require(
-      workflowId != bytes32(0) &&
+      routeId != bytes32(0) &&
+        workflowId != bytes32(0) &&
         workflowOwner != address(0) &&
         workflowName != bytes10(0) &&
         executor != address(0) &&

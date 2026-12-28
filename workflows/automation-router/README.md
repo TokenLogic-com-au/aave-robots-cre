@@ -26,12 +26,12 @@ A permissionless function is not necessarily safe to automate on path 1. If the 
 
 Every privileged job has the same four components, and each one trusts only the one before it.
 
-| Component    | What it is                                          | Responsibility                                         | What it holds                          |
-| ------------ | --------------------------------------------------- | ------------------------------------------------------ | -------------------------------------- |
-| CRE workflow | Off-chain code run on a schedule by Chainlink's DON | Reads the chain, computes the request, signs a report  | Nothing: no key, no funds, no role     |
-| Router       | This contract                                       | Verifies the report comes from the expected workflow   | Nothing                                |
-| Executor     | One small contract per job                          | Validates the request for its job, then makes the call | Exactly one permission on one contract |
-| Steward      | The DAO contract that moves funds                   | Enforces the hard limits: cap, cooldown, destination   | The bounded power itself               |
+| Component    | What it is                                          | Responsibility                                         | What it holds                                                             |
+| ------------ | --------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------- |
+| CRE workflow | Off-chain code run on a schedule by Chainlink's DON | Reads the chain, computes the request, signs a report  | Nothing: no key, no funds, no role                                        |
+| Router       | This contract                                       | Verifies the report comes from the expected workflow   | No funds and no roles: only the routes and the last slot executed on each |
+| Executor     | One small contract per job                          | Validates the request for its job, then makes the call | Exactly one permission on one contract                                    |
+| Steward      | The DAO contract that moves funds                   | Enforces the hard limits: cap, cooldown, destination   | The bounded power itself                                                  |
 
 This separation has three consequences:
 

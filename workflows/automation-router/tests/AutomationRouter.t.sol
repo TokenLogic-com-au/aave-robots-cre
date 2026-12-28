@@ -12,6 +12,8 @@ import {AutomationRouter} from '../src/AutomationRouter.sol';
 import {IAutomationRouter} from '../src/IAutomationRouter.sol';
 
 import {MockExecutor} from '../../shared/tests/mocks/MockExecutor.sol';
+import {MockReentrantExecutor} from '../../shared/tests/mocks/MockReentrantExecutor.sol';
+import {ReentrancyGuardTransient} from 'openzeppelin-contracts/contracts/utils/ReentrancyGuardTransient.sol';
 
 contract AutomationRouterTest is Test {
   uint64 internal constant CHAIN_SELECTOR = 5009297550715157269;
@@ -282,6 +284,15 @@ contract AutomationRouterTest is Test {
     vm.startPrank(owner);
     vm.expectRevert(IAutomationRouter.InvalidRoute.selector);
     router.setRoute(
+      bytes32(0),
+      WORKFLOW_ID,
+      workflowOwner,
+      WORKFLOW_NAME,
+      address(executor),
+      MAX_REPORT_AGE
+    );
+    vm.expectRevert(IAutomationRouter.InvalidRoute.selector);
+    router.setRoute(
       OTHER_ROUTE_ID,
       bytes32(0),
       workflowOwner,
@@ -492,6 +503,31 @@ contract AutomationRouterTest is Test {
     vm.expectRevert(IAutomationRouter.StateUnchanged.selector);
     router.pause();
     vm.stopPrank();
+  }
+
+  /// @dev An executor that is also the forwarder delivers a second, valid report from inside the
+  /// first one.
+  function test_onReport_revertsWith_ReentrancyGuardReentrantCall() public {
+    MockReentrantExecutor reentrant = new MockReentrantExecutor(address(router));
+    vm.startPrank(owner);
+    router.setForwarder(address(reentrant));
+    router.setRoute(
+      OTHER_ROUTE_ID,
+      WORKFLOW_ID,
+      workflowOwner,
+      WORKFLOW_NAME,
+      address(reentrant),
+      MAX_REPORT_AGE
+    );
+    vm.stopPrank();
+    vm.warp(SLOT + 2);
+
+    vm.expectRevert(ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector);
+    reentrant.deliver(
+      _metadata(WORKFLOW_ID, WORKFLOW_NAME, workflowOwner),
+      _report(OTHER_ROUTE_ID, CHAIN_SELECTOR, SLOT + 1),
+      _report(OTHER_ROUTE_ID, CHAIN_SELECTOR, SLOT + 2)
+    );
   }
 
   function _expectInvalidWorkflow(
