@@ -18,19 +18,22 @@ abstract contract IdDenylist is OwnableWithGuardian, IIdDenylist {
   /// @inheritdoc IIdDenylist
   function enableId(uint256 id) external onlyOwner {
     require(_disabledIds[id], IdStatusUnchanged(id));
-    _disabledIds[id] = false;
-    emit IdDisabled(id, false);
+    _setIdDisabled(id, false);
   }
 
   /// @inheritdoc IIdDenylist
   function disableId(uint256 id) external onlyOwnerOrGuardian {
     require(!_disabledIds[id], IdStatusUnchanged(id));
-    _disabledIds[id] = true;
-    emit IdDisabled(id, true);
+    _setIdDisabled(id, true);
   }
 
   /// @inheritdoc IIdDenylist
   function isIdDisabled(uint256 id) public view returns (bool) {
     return _disabledIds[id];
+  }
+
+  function _setIdDisabled(uint256 id, bool disabled) internal {
+    _disabledIds[id] = disabled;
+    emit IdDisabled(id, disabled);
   }
 }

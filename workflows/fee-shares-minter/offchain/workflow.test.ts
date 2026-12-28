@@ -159,12 +159,13 @@ describe('fee-shares-minter workflow', () => {
 });
 
 describe('addresses.hubsFor', () => {
-  test('returns the three Ethereum v4 hubs from the address book', () => {
+  test('returns the Ethereum v4 hubs from the address book', () => {
     const hubs = hubsFor('ethereum-mainnet');
     expect(hubs).toEqual([
       AaveV4Ethereum.HUBS.CORE_HUB,
       AaveV4Ethereum.HUBS.PLUS_HUB,
       AaveV4Ethereum.HUBS.PRIME_HUB,
+      AaveV4Ethereum.HUBS.GLOBAL_DOLLAR_HUB,
     ] as readonly Hex[]);
   });
 
