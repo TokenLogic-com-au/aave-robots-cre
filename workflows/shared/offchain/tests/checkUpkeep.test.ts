@@ -1,8 +1,8 @@
 import {describe, expect} from 'bun:test';
-import {TxStatus} from '@chainlink/cre-sdk';
+import {protoBigIntToBigint, TxStatus, type ProtoBigInt} from '@chainlink/cre-sdk';
 import {EVM_PB} from '@chainlink/cre-sdk/pb';
 import {EvmMock, newTestRuntime, test} from '@chainlink/cre-sdk/test';
-import {zeroAddress, type Hex} from 'viem';
+import {bytesToHex, zeroAddress, type Hex} from 'viem';
 
 import {
   estimateOnReport,
@@ -71,14 +71,14 @@ describe('shouldSubmit', () => {
 
   test('reads at the given block number', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    let blockNumber: unknown;
-    evmMock.callContract = (req: CallContractInput & {blockNumber?: unknown}) => {
+    let blockNumber: ProtoBigInt | undefined;
+    evmMock.callContract = (req: CallContractInput & {blockNumber?: ProtoBigInt}) => {
       blockNumber = req.blockNumber;
       return checkUpkeepMock(true, PERFORM_DATA)(req);
     };
 
     shouldSubmit(newTestRuntime(), evmClient(), RECEIVER, '0x', LABEL, 1234n);
-    expect(blockNumber).toBeDefined();
+    expect(protoBigIntToBigint(blockNumber!)).toBe(1234n);
   });
 });
 
@@ -155,6 +155,19 @@ describe('submitReport', () => {
     expect(writes).toEqual([{receiver: RECEIVER, gasLimit: 5_000_000n}]);
   });
 
+  test('signs performData as the report payload', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    mockWrite(evmMock);
+    let rawReport: Uint8Array | undefined;
+    evmMock.writeReport = (input) => {
+      rawReport = input.report!.rawReport;
+      return writeSuccess() as never;
+    };
+
+    submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL);
+    expect(bytesToHex(rawReport!).endsWith(PERFORM_DATA.slice(2))).toBe(true);
+  });
+
   test('skips the write when the estimate reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     const {writes} = mockWrite(evmMock);
@@ -175,6 +188,17 @@ describe('submitReport', () => {
     expect(submitReport(runtime, evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
     expect(writes).toEqual([]);
     expect(runtime.getLogs().some((l) => l.includes('exceeds max write gas'))).toBe(true);
+  });
+
+  test('skips the write when the estimate exceeds a custom gas limit', () => {
+    const {writes} = mockWrite(EvmMock.testInstance(CHAIN_SELECTOR), {gas: 5_000_000n});
+
+    expect(
+      submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL, {
+        gasLimit: 1_000_000n,
+      }),
+    ).toBeNull();
+    expect(writes).toEqual([]);
   });
 
   test('applies the default quota on chains Chainlink did not raise', () => {
