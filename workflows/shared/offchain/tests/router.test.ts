@@ -7,12 +7,13 @@ import {
   encodeFunctionResult,
   hexToBytes,
   keccak256,
-  parseAbi,
   parseAbiParameters,
   toHex,
   type Hex,
 } from 'viem';
 
+import {IAutomationRouterABI} from '../abi/IAutomationRouter';
+import {IExecutorBaseABI} from '../abi/IExecutorBase';
 import {cronSlot, encodeRouterReport, routeIdOf, submitRoutedReport} from '../router';
 import {
   chainSelectorOf,
@@ -32,11 +33,7 @@ const SLOT = 1_765_000_000n;
 const PAYLOAD = '0xbeef' as Hex;
 const LABEL = 'test';
 
-const ABI = parseAbi([
-  'function ROUTER() view returns (address)',
-  'function forwarder() view returns (address)',
-  'function CHAIN_SELECTOR() view returns (uint64)',
-]);
+const ABI = [...IExecutorBaseABI, ...IAutomationRouterABI];
 const ROUTER_REPORT = parseAbiParameters('bytes32, uint64, uint40, bytes');
 
 const evmClient = () => testEvmClient(CHAIN_NAME);

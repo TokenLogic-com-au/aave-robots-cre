@@ -75,8 +75,8 @@ interface IAutomationRouter is IReceiver {
   /// @notice Thrown when the forwarder or the guardian is the zero address.
   error ZeroAddress();
 
-  /// @notice Thrown when the workflow id, workflow owner, workflow name, executor or max report
-  /// age of a route is zero.
+  /// @notice Thrown when the id, workflow id, workflow owner, workflow name, executor or max
+  /// report age of a route is zero.
   error InvalidRoute();
 
   /// @notice Thrown when the route is already set.
