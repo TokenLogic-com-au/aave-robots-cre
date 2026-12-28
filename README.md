@@ -43,7 +43,7 @@ workflows/
 
 ## On-chain contract — `WorkflowsBase`
 
-Every robot in this repo MUST inherit [`WorkflowsBase`](workflows/shared/src/WorkflowsBase.sol), which implements [`IAaveCREReceiver`](workflows/shared/src/IAaveCREReceiver.sol) and the parts every robot repeats: `OwnableWithGuardian` access control, `Rescuable` with the owner as rescue guardian, ERC165 and a global automation switch (`disableAutomation()` by the owner or guardian, `enableAutomation()` by the owner). Robots implement `_onReport` and `_checkUpkeep`; while automation is disabled `checkUpkeep` reports no upkeep and `onReport` reverts. Robots gated on the gas price inherit [`GasCappedWorkflowsBase`](workflows/shared/src/GasCappedWorkflowsBase.sol) instead, and robots that exclude single proposals / payloads also mix in [`IdDenylist`](workflows/shared/src/IdDenylist.sol).
+Every new robot in this repo MUST inherit [`WorkflowsBase`](workflows/shared/src/WorkflowsBase.sol), which implements [`IAaveCREReceiver`](workflows/shared/src/IAaveCREReceiver.sol) and the parts every robot repeats: `OwnableWithGuardian` access control, `Rescuable` with the owner as rescue guardian, ERC165 and a global automation switch (`disableAutomation()` by the owner or guardian, `enableAutomation()` by the owner). Robots implement `_onReport` and `_checkUpkeep`; while automation is disabled `checkUpkeep` reports no upkeep and `onReport` reverts. Robots gated on the gas price inherit [`GasCappedWorkflowsBase`](workflows/shared/src/GasCappedWorkflowsBase.sol) instead, and robots that exclude single proposals / payloads also mix in [`IdDenylist`](workflows/shared/src/IdDenylist.sol).
 
 `IAaveCREReceiver` exposes two surfaces:
 

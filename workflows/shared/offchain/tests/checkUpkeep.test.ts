@@ -1,5 +1,5 @@
 import {describe, expect} from 'bun:test';
-import {TxStatus} from '@chainlink/cre-sdk';
+import {protoBigIntToBigint, TxStatus, type ProtoBigInt} from '@chainlink/cre-sdk';
 import {EVM_PB} from '@chainlink/cre-sdk/pb';
 import {EvmMock, newTestRuntime, test} from '@chainlink/cre-sdk/test';
 import {bytesToHex, decodeFunctionData, hexToBytes, zeroAddress, type Hex} from 'viem';
@@ -31,7 +31,11 @@ const PERFORM_DATA = '0xdeadbeef' as Hex;
 const LABEL = 'test';
 
 type EstimateGasInput = {msg: {from: Uint8Array; to: Uint8Array; data: Uint8Array}};
-type WriteReportInput = {receiver: Uint8Array; gasConfig?: {gasLimit: bigint | string}};
+type WriteReportInput = {
+  receiver: Uint8Array;
+  report: {rawReport: Uint8Array};
+  gasConfig?: {gasLimit: bigint | string};
+};
 
 function evmClient() {
   return getEvmClient({chainName: CHAIN_NAME})!;
@@ -75,14 +79,14 @@ describe('shouldSubmit', () => {
 
   test('reads at the given block number', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    let blockNumber: unknown;
-    evmMock.callContract = (req: CallContractInput & {blockNumber?: unknown}) => {
+    let blockNumber: ProtoBigInt | undefined;
+    evmMock.callContract = (req: CallContractInput & {blockNumber?: ProtoBigInt}) => {
       blockNumber = req.blockNumber;
       return checkUpkeepMock(true, PERFORM_DATA)(req);
     };
 
     shouldSubmit(newTestRuntime(), evmClient(), RECEIVER, '0x', LABEL, 1234n);
-    expect(blockNumber).toBeDefined();
+    expect(protoBigIntToBigint(blockNumber!)).toBe(1234n);
   });
 });
 
@@ -168,8 +172,10 @@ describe('submitReport', () => {
   test('estimates as `from` with `metadata` and writes with a custom gas limit', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     let from: Hex | undefined;
+    let args: readonly unknown[] | undefined;
     evmMock.estimateGas = (req: EstimateGasInput) => {
       from = bytesToHex(req.msg.from);
+      args = decodeFunctionData({abi: IAaveCREReceiverABI, data: bytesToHex(req.msg.data)}).args;
       return {gas: 1n};
     };
     let gasLimit: bigint | undefined;
@@ -184,7 +190,21 @@ describe('submitReport', () => {
       gasLimit: 5_000_000n,
     });
     expect(from).toBe(FORWARDER);
+    expect(args).toEqual([WORKFLOW_ID, PERFORM_DATA]);
     expect(gasLimit).toBe(5_000_000n);
+  });
+
+  test('signs performData as the report payload', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    evmMock.estimateGas = () => ({gas: 1n});
+    let rawReport: Uint8Array | undefined;
+    evmMock.writeReport = (req: WriteReportInput) => {
+      rawReport = req.report.rawReport;
+      return success();
+    };
+
+    submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL);
+    expect(bytesToHex(rawReport!).endsWith(PERFORM_DATA.slice(2))).toBe(true);
   });
 
   test('skips the write when the estimate reverts', () => {
@@ -215,6 +235,23 @@ describe('submitReport', () => {
     expect(submitReport(runtime, evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
     expect(written).toBe(false);
     expect(runtime.getLogs().some((l) => l.includes('exceeds max write gas'))).toBe(true);
+  });
+
+  test('skips the write when the estimate exceeds a custom gas limit', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    evmMock.estimateGas = () => ({gas: 5_000_000n});
+    let written = false;
+    evmMock.writeReport = () => {
+      written = true;
+      return success();
+    };
+
+    expect(
+      submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL, {
+        gasLimit: 1_000_000n,
+      }),
+    ).toBeNull();
+    expect(written).toBe(false);
   });
 
   test('applies the default quota on chains Chainlink did not raise', () => {
