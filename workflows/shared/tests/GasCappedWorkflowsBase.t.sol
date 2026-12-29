@@ -6,6 +6,8 @@ import {Test} from 'forge-std/Test.sol';
 import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
 import {AggregatorInterface} from 'aave-v3-origin/contracts/dependencies/chainlink/AggregatorInterface.sol';
 
+import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
+
 import {IWorkflowsBase} from 'aave-cre/IWorkflowsBase.sol';
 import {IGasCappedWorkflowsBase} from 'aave-cre/IGasCappedWorkflowsBase.sol';
 
@@ -13,6 +15,7 @@ import {MockGasCappedRobot} from './mocks/MockRobots.sol';
 
 contract GasCappedWorkflowsBaseTest is Test {
   uint256 internal constant MAX_GAS_PRICE = 150 gwei;
+  uint256 internal constant MAX_AGE = 2 hours;
 
   MockGasCappedRobot internal robot;
 
@@ -22,46 +25,69 @@ contract GasCappedWorkflowsBaseTest is Test {
   address internal oracle = makeAddr('gas-price-oracle');
 
   function setUp() public {
+    vm.warp(30 days);
     _mockGasPrice(10 gwei);
-    robot = new MockGasCappedRobot(oracle, MAX_GAS_PRICE, owner, guardian);
+    robot = new MockGasCappedRobot(oracle, MAX_GAS_PRICE, MAX_AGE, owner, guardian);
   }
 
   function test_constructor_setsState() public view {
     assertEq(robot.GAS_PRICE_ORACLE(), oracle, 'oracle mismatch');
     assertEq(robot.getMaxGasPrice(), MAX_GAS_PRICE, 'max gas price mismatch');
+    assertEq(robot.GAS_PRICE_MAX_AGE(), MAX_AGE, 'max age mismatch');
+  }
+
+  function test_supportsInterface() public view {
+    assertTrue(
+      robot.supportsInterface(type(IGasCappedWorkflowsBase).interfaceId),
+      'IGasCappedWorkflowsBase'
+    );
+    assertTrue(robot.supportsInterface(type(IWorkflowsBase).interfaceId), 'IWorkflowsBase');
+    assertTrue(robot.supportsInterface(type(IERC165).interfaceId), 'IERC165');
+    assertFalse(robot.supportsInterface(0xffffffff), 'invalid interface id');
   }
 
   function test_constructor_emitsEvents() public {
     vm.expectEmit(true, true, true, true);
-    emit IGasCappedWorkflowsBase.GasPriceOracleSet(oracle);
+    emit IGasCappedWorkflowsBase.GasPriceOracleSet(oracle, MAX_AGE);
     vm.expectEmit(true, true, true, true);
     emit IGasCappedWorkflowsBase.MaxGasPriceSet(MAX_GAS_PRICE);
-    new MockGasCappedRobot(oracle, MAX_GAS_PRICE, owner, guardian);
+    new MockGasCappedRobot(oracle, MAX_GAS_PRICE, MAX_AGE, owner, guardian);
   }
 
   function test_constructor_withoutOracle_emitsEvents() public {
     vm.expectEmit(true, true, true, true);
-    emit IGasCappedWorkflowsBase.GasPriceOracleSet(address(0));
+    emit IGasCappedWorkflowsBase.GasPriceOracleSet(address(0), 0);
     vm.expectEmit(true, true, true, true);
     emit IGasCappedWorkflowsBase.MaxGasPriceSet(0);
-    new MockGasCappedRobot(address(0), 0, owner, guardian);
+    new MockGasCappedRobot(address(0), 0, 0, owner, guardian);
   }
 
   function test_constructor_withoutOracle_isUncapped() public {
-    robot = new MockGasCappedRobot(address(0), 0, owner, guardian);
+    robot = new MockGasCappedRobot(address(0), 0, 0, owner, guardian);
     assertEq(robot.GAS_PRICE_ORACLE(), address(0), 'oracle should be unset');
     assertEq(robot.getMaxGasPrice(), 0, 'max gas price should be unset');
+    assertEq(robot.GAS_PRICE_MAX_AGE(), 0, 'max age should be unset');
     assertTrue(robot.isGasPriceInRange(), 'uncapped should always be in range');
   }
 
   function test_constructor_revertsWith_InvalidMaxGasPrice() public {
     vm.expectRevert(IGasCappedWorkflowsBase.InvalidMaxGasPrice.selector);
-    new MockGasCappedRobot(oracle, 0, owner, guardian);
+    new MockGasCappedRobot(oracle, 0, MAX_AGE, owner, guardian);
+  }
+
+  function test_constructor_revertsWith_InvalidGasPriceMaxAge() public {
+    vm.expectRevert(IGasCappedWorkflowsBase.InvalidGasPriceMaxAge.selector);
+    new MockGasCappedRobot(oracle, MAX_GAS_PRICE, 0, owner, guardian);
   }
 
   function test_constructor_revertsWith_GasPriceCapNotSupported() public {
     vm.expectRevert(IGasCappedWorkflowsBase.GasPriceCapNotSupported.selector);
-    new MockGasCappedRobot(address(0), MAX_GAS_PRICE, owner, guardian);
+    new MockGasCappedRobot(address(0), MAX_GAS_PRICE, 0, owner, guardian);
+  }
+
+  function test_constructor_withoutOracle_revertsWith_GasPriceCapNotSupported_onMaxAge() public {
+    vm.expectRevert(IGasCappedWorkflowsBase.GasPriceCapNotSupported.selector);
+    new MockGasCappedRobot(address(0), 0, MAX_AGE, owner, guardian);
   }
 
   function test_fuzz_setMaxGasPrice_byOwner(uint256 maxGasPrice) public {
@@ -93,19 +119,28 @@ contract GasCappedWorkflowsBaseTest is Test {
   }
 
   function test_setMaxGasPrice_revertsWith_GasPriceCapNotSupported() public {
-    robot = new MockGasCappedRobot(address(0), 0, owner, guardian);
+    robot = new MockGasCappedRobot(address(0), 0, 0, owner, guardian);
     vm.expectRevert(IGasCappedWorkflowsBase.GasPriceCapNotSupported.selector);
     vm.prank(owner);
     robot.setMaxGasPrice(1);
   }
 
-  function test_fuzz_isGasPriceInRange(int256 answer) public {
-    _mockGasPrice(answer);
+  function test_fuzz_isGasPriceInRange(int256 answer, uint256 age) public {
+    age = bound(age, 0, block.timestamp);
+    _mockGasPrice(answer, block.timestamp - age);
     assertEq(
       robot.isGasPriceInRange(),
-      answer >= 0 && uint256(answer) <= MAX_GAS_PRICE,
+      age <= MAX_AGE && answer >= 0 && uint256(answer) <= MAX_GAS_PRICE,
       'range mismatch'
     );
+  }
+
+  function test_isGasPriceInRange_untilMaxAge() public {
+    _mockGasPrice(10 gwei, block.timestamp - MAX_AGE);
+    assertTrue(robot.isGasPriceInRange(), 'answer at max age should be used');
+
+    _mockGasPrice(10 gwei, block.timestamp - MAX_AGE - 1);
+    assertFalse(robot.isGasPriceInRange(), 'answer past max age should be stale');
   }
 
   function test_fuzz_checkUpkeep_respectsGasPriceCap(uint256 gasPrice) public {
@@ -120,7 +155,7 @@ contract GasCappedWorkflowsBaseTest is Test {
     robot.disableAutomation();
     vm.mockCallRevert(
       oracle,
-      abi.encodeWithSelector(AggregatorInterface.latestAnswer.selector),
+      abi.encodeWithSelector(AggregatorInterface.latestRoundData.selector),
       ''
     );
 
@@ -153,10 +188,14 @@ contract GasCappedWorkflowsBaseTest is Test {
   }
 
   function _mockGasPrice(int256 answer) internal {
+    _mockGasPrice(answer, block.timestamp);
+  }
+
+  function _mockGasPrice(int256 answer, uint256 updatedAt) internal {
     vm.mockCall(
       oracle,
-      abi.encodeWithSelector(AggregatorInterface.latestAnswer.selector),
-      abi.encode(answer)
+      abi.encodeWithSelector(AggregatorInterface.latestRoundData.selector),
+      abi.encode(uint80(1), answer, updatedAt, updatedAt, uint80(1))
     );
   }
 }

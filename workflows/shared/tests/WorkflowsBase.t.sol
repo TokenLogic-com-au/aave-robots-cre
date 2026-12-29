@@ -37,6 +37,8 @@ contract WorkflowsBaseTest is Test {
     assertTrue(robot.supportsInterface(type(IReceiver).interfaceId), 'IReceiver');
     assertTrue(robot.supportsInterface(type(IAaveCREReceiver).interfaceId), 'IAaveCREReceiver');
     assertTrue(robot.supportsInterface(type(IWorkflowsBase).interfaceId), 'IWorkflowsBase');
+    assertTrue(robot.supportsInterface(type(IWithGuardian).interfaceId), 'IWithGuardian');
+    assertTrue(robot.supportsInterface(type(IRescuable).interfaceId), 'IRescuable');
     assertTrue(robot.supportsInterface(type(IERC165).interfaceId), 'IERC165');
     assertFalse(robot.supportsInterface(0xffffffff), 'invalid interface id');
   }

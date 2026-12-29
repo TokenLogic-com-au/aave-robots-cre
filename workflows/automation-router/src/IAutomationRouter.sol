@@ -46,7 +46,7 @@ interface IAutomationRouter is IReceiver {
     bytes32 workflowId,
     address workflowOwner,
     bytes10 workflowName,
-    address executor,
+    address indexed executor,
     uint40 maxReportAge
   );
 
@@ -79,6 +79,9 @@ interface IAutomationRouter is IReceiver {
   /// report age of a route is zero.
   error InvalidRoute();
 
+  /// @notice Thrown when the forwarder is already the CRE forwarder of the router.
+  error ForwarderAlreadySet();
+
   /// @notice Thrown when the route is already set.
   /// @param routeId The id of the route.
   error RouteAlreadySet(bytes32 routeId);
@@ -106,8 +109,7 @@ interface IAutomationRouter is IReceiver {
 
   /// @notice Thrown when the report metadata is too short to contain the workflow id, the
   /// workflow name and the workflow owner.
-  /// @param length The length of the metadata, in bytes.
-  error InvalidMetadataLength(uint256 length);
+  error InvalidMetadataLength();
 
   /// @notice Thrown when the workflow of the report is not the workflow of the route.
   /// @param routeId The id of the route.
@@ -122,8 +124,7 @@ interface IAutomationRouter is IReceiver {
   );
 
   /// @notice Thrown when the chain selector is zero or is not the chain selector of the router.
-  /// @param chainSelector The chain selector.
-  error InvalidChainSelector(uint64 chainSelector);
+  error InvalidChainSelector();
 
   /// @notice Thrown when the slot timestamp of the report is not greater than the slot timestamp
   /// of the last report executed on the route.
@@ -171,7 +172,7 @@ interface IAutomationRouter is IReceiver {
   function removeRoute(bytes32 routeId) external;
 
   /// @notice Updates the CRE forwarder.
-  /// @dev Only callable by the owner.
+  /// @dev Only callable by the owner. The forwarder must not be the current one.
   /// @param newForwarder The address of the new forwarder.
   function setForwarder(address newForwarder) external;
 

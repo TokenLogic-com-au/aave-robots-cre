@@ -6,7 +6,6 @@ import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC
 import {ReentrancyGuardTransient} from 'openzeppelin-contracts/contracts/utils/ReentrancyGuardTransient.sol';
 
 import {IReceiver} from 'aave-cre/IReceiver.sol';
-import {IExecutor} from 'aave-cre/IExecutor.sol';
 import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
 import {IAutomationRouter} from './IAutomationRouter.sol';
 
@@ -18,11 +17,14 @@ import {IAutomationRouter} from './IAutomationRouter.sol';
 /// Chainlink CRE. If Chainlink replaces its forwarder, the owner calls `setForwarder`: no
 /// executor is redeployed and no role is regranted.
 contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyGuardTransient {
-  // Report metadata, with each field's length in bytes: workflow id (32), workflow name (10),
-  // workflow owner (20), then in production the report id (2). The constants are the offsets
-  // each field ends at.
+  /// @dev The offset the workflow id (32 bytes) ends at in the report metadata.
   uint256 internal constant WORKFLOW_ID_END = 32;
+
+  /// @dev The offset the workflow name (10 bytes) ends at in the report metadata.
   uint256 internal constant WORKFLOW_NAME_END = 42;
+
+  /// @dev The offset the workflow owner (20 bytes) ends at in the report metadata. In production
+  /// the report id (2 bytes) follows.
   uint256 internal constant WORKFLOW_OWNER_END = 62;
 
   /// @inheritdoc IAutomationRouter
@@ -33,7 +35,7 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
 
   mapping(bytes32 routeId => Route) internal _routes;
 
-  /// @param forwarder_ The CRE forwarder allowed to call `onReport`.
+  /// @param forwarder_ The address of the CRE forwarder allowed to call `onReport`.
   /// @param chainSelector_ The CRE chain selector of this chain.
   /// @param initialOwner_ The address of the initial owner.
   /// @param initialGuardian_ The address of the initial guardian.
@@ -44,7 +46,7 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
     address initialGuardian_
   ) OwnableWithGuardian(initialOwner_, initialGuardian_) {
     require(initialGuardian_ != address(0), ZeroAddress());
-    require(chainSelector_ != 0, InvalidChainSelector(chainSelector_));
+    require(chainSelector_ != 0, InvalidChainSelector());
 
     CHAIN_SELECTOR = chainSelector_;
     _setForwarder(forwarder_);
@@ -58,7 +60,7 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
     (bytes32 routeId, uint64 chainSelector, uint40 slotTimestamp, bytes memory payload) = abi
       .decode(report, (bytes32, uint64, uint40, bytes));
 
-    require(chainSelector == CHAIN_SELECTOR, InvalidChainSelector(chainSelector));
+    require(chainSelector == CHAIN_SELECTOR, InvalidChainSelector());
 
     Route storage route = _routes[routeId];
 
@@ -81,7 +83,7 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
 
     route.lastSlotTimestamp = slotTimestamp;
 
-    IExecutor(route.executor).execute(payload);
+    IExecutorBase(route.executor).execute(payload);
     emit ReportExecuted(routeId, slotTimestamp);
   }
 
@@ -130,8 +132,8 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
   }
 
   /// @inheritdoc IAutomationRouter
-  function setForwarder(address forwarder_) external onlyOwner {
-    _setForwarder(forwarder_);
+  function setForwarder(address newForwarder) external onlyOwner {
+    _setForwarder(newForwarder);
   }
 
   /// @inheritdoc IAutomationRouter
@@ -171,7 +173,10 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
 
   /// @inheritdoc IERC165
   function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
-    return interfaceId == type(IReceiver).interfaceId || interfaceId == type(IERC165).interfaceId;
+    return
+      interfaceId == type(IAutomationRouter).interfaceId ||
+      interfaceId == type(IReceiver).interfaceId ||
+      interfaceId == type(IERC165).interfaceId;
   }
 
   /// @dev Reverts if the workflow in the report metadata is not the workflow of the route.
@@ -183,7 +188,7 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
     Route storage route,
     bytes calldata metadata
   ) internal view {
-    require(metadata.length >= WORKFLOW_OWNER_END, InvalidMetadataLength(metadata.length));
+    require(metadata.length >= WORKFLOW_OWNER_END, InvalidMetadataLength());
 
     bytes32 workflowId = bytes32(metadata[:WORKFLOW_ID_END]);
     bytes10 workflowName = bytes10(metadata[WORKFLOW_ID_END:WORKFLOW_NAME_END]);
@@ -198,12 +203,13 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
   }
 
   /// @dev Updates the CRE forwarder.
-  /// @param forwarder_ The address of the new forwarder.
-  function _setForwarder(address forwarder_) internal {
-    require(forwarder_ != address(0), ZeroAddress());
-    _forwarder = forwarder_;
+  /// @param newForwarder The address of the new forwarder.
+  function _setForwarder(address newForwarder) internal {
+    require(newForwarder != address(0), ZeroAddress());
+    require(newForwarder != _forwarder, ForwarderAlreadySet());
+    _forwarder = newForwarder;
 
-    emit ForwarderSet(forwarder_);
+    emit ForwarderSet(newForwarder);
   }
 
   /// @dev Updates the pause state of a route.

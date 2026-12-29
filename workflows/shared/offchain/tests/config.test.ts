@@ -11,10 +11,19 @@ import {
 
 const LOWER = '0x5300a1a15135ea4dc7ad5a167152c01efc9b192a';
 const CHECKSUMMED = '0x5300A1a15135EA4dc7aD5a167152C01EFc9b192A';
+const BAD_CHECKSUM = '0x5300a1a15135EA4dc7aD5a167152C01EFc9b192A';
 
 describe('addressSchema', () => {
   test('normalizes to the checksummed address', () => {
     expect(addressSchema.parse(LOWER)).toBe(CHECKSUMMED);
+  });
+
+  test('accepts a checksummed address', () => {
+    expect(addressSchema.parse(CHECKSUMMED)).toBe(CHECKSUMMED);
+  });
+
+  test('rejects a mixed-case address with a wrong checksum', () => {
+    expect(addressSchema.safeParse(BAD_CHECKSUM).success).toBe(false);
   });
 
   test('rejects a non-address', () => {

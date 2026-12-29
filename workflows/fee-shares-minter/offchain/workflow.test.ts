@@ -64,7 +64,7 @@ describe('fee-shares-minter workflow', () => {
     expect(handle(runtime as never)).toBe('evaluated 3 assets, minted 0, skipped 3');
   });
 
-  test('skips submission when checkUpkeep reverts', () => {
+  test('throws when checkUpkeep reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     let firstCall = true;
     evmMock.callContract = (req: never) => {
@@ -77,25 +77,35 @@ describe('fee-shares-minter workflow', () => {
       throw new Error('checkUpkeep reverted');
     };
 
-    const runtime = makeRuntime();
-    expect(handle(runtime as never)).toBe('evaluated 2 assets, minted 0, skipped 2');
-    expect(
-      runtime.getLogs().find((l) => l.includes('checkUpkeep reverted — skipping')),
-    ).toBeDefined();
+    expect(() => handle(makeRuntime() as never)).toThrow(
+      `[${CHAIN_NAME}:${HUB}] checkUpkeep call failed`,
+    );
   });
 
-  test('counts submission-skipped when estimateGas reverts', () => {
+  test('throws when the onReport estimate reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.callContract = dispatchCallContract({
       getAssetCount: () => 2n,
       checkUpkeep: (pairs) => ({upkeepNeeded: true, mintable: pairs}),
     });
+    let written = false;
     evmMock.estimateGas = () => {
       throw new Error('reverted');
     };
+    evmMock.writeReport = () => {
+      written = true;
+      return {txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)};
+    };
 
-    const runtime = makeRuntime();
-    expect(handle(runtime as never)).toBe('evaluated 2 assets, minted 0, skipped 2');
+    expect(() => handle(makeRuntime() as never)).toThrow(
+      `[${CHAIN_NAME}:${HUB}] onReport estimate failed`,
+    );
+    expect(written).toBe(false);
+  });
+
+  test('throws for an unknown network', () => {
+    const unknown = createTargetHandler({...NETWORK, chainName: 'not-a-chain'}, TARGET);
+    expect(() => unknown(makeRuntime() as never)).toThrow('network not-a-chain not found');
   });
 
   test('submits one batched tx and parses MintFeeShares for every mintable asset', () => {

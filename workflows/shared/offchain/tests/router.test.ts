@@ -14,7 +14,13 @@ import {
 
 import {IAutomationRouterABI} from '../abi/IAutomationRouter';
 import {IExecutorBaseABI} from '../abi/IExecutorBase';
-import {cronSlot, encodeRouterReport, routeIdOf, submitRoutedReport} from '../router';
+import {
+  cronSlot,
+  encodeRouterReport,
+  routeIdOf,
+  SLOT_DELAY_SECONDS,
+  submitRoutedReport,
+} from '../router';
 import {
   chainSelectorOf,
   mockWrite,
@@ -58,8 +64,10 @@ describe('routeIdOf', () => {
 });
 
 describe('cronSlot', () => {
-  test('returns the scheduled execution time in seconds', () => {
-    expect(cronSlot({scheduledExecutionTime: {seconds: SLOT, nanos: 0}} as never)).toBe(SLOT);
+  test('returns the scheduled execution time in seconds, set back by the delay', () => {
+    expect(cronSlot({scheduledExecutionTime: {seconds: SLOT, nanos: 0}} as never)).toBe(
+      SLOT - SLOT_DELAY_SECONDS,
+    );
   });
 
   test('returns undefined without a payload or a scheduled time', () => {
@@ -111,7 +119,7 @@ describe('submitRoutedReport', () => {
     expect(writes).toEqual([{receiver: ROUTER}]);
   });
 
-  test('writes nothing when the router would reject the report', () => {
+  test('throws without writing when the router would reject the report', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     mockReads(evmMock);
     const {writes} = mockWrite(evmMock);
@@ -119,7 +127,9 @@ describe('submitRoutedReport', () => {
       throw new Error('execution reverted');
     };
 
-    expect(submitRoutedReport(newTestRuntime(), evmClient(), route, LABEL)).toBeNull();
+    expect(() => submitRoutedReport(newTestRuntime(), evmClient(), route, LABEL)).toThrow(
+      'onReport estimate failed',
+    );
     expect(writes).toEqual([]);
   });
 });

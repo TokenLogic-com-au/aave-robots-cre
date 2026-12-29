@@ -35,7 +35,7 @@ const FORWARDER_METADATA_END = 109;
 
 /// Calls `checkUpkeep(checkData)` on the robot, at `blockNumber` if given (latest block
 /// otherwise). Returns `performData` if the robot wants `onReport` submitted this tick, or
-/// `null` if not.
+/// `null` if not. Throws if the call fails or returns no data.
 export function shouldSubmit<TConfig>(
   runtime: Runtime<TConfig>,
   evmClient: EvmClient,
@@ -59,13 +59,9 @@ export function shouldSubmit<TConfig>(
       .result();
     data = bytesToHex(call.data);
   } catch (e) {
-    runtime.log(`[${label}] checkUpkeep reverted — skipping: ${e}`);
-    return null;
+    throw new Error(`[${label}] checkUpkeep call failed: ${e}`);
   }
-  if (data === '0x') {
-    runtime.log(`[${label}] checkUpkeep returned empty data — skipping`);
-    return null;
-  }
+  if (data === '0x') throw new Error(`[${label}] checkUpkeep returned no data`);
 
   const [upkeepNeeded, performData] = decodeFunctionResult({
     abi: IAaveCREReceiverABI,
@@ -77,7 +73,7 @@ export function shouldSubmit<TConfig>(
 }
 
 /// Estimates `onReport(metadata, performData)` on the robot as `from` would call it.
-/// Returns the gas, or `null` (after logging) if the call would revert.
+/// Returns the gas; throws if the call would revert.
 export function estimateOnReport<TConfig>(
   runtime: Runtime<TConfig>,
   evmClient: EvmClient,
@@ -85,7 +81,7 @@ export function estimateOnReport<TConfig>(
   performData: Hex,
   label: string,
   {from = zeroAddress, metadata = '0x'}: {from?: Hex; metadata?: Hex} = {},
-): bigint | null {
+): bigint {
   const data = encodeFunctionData({
     abi: IAaveCREReceiverABI,
     functionName: 'onReport',
@@ -98,8 +94,7 @@ export function estimateOnReport<TConfig>(
     runtime.log(`[${label}] estimateGas(onReport) = ${gas}`);
     return gas;
   } catch (e) {
-    runtime.log(`[${label}] estimateGas failed for onReport — skipping: ${e}`);
-    return null;
+    throw new Error(`[${label}] onReport estimate failed: ${e}`);
   }
 }
 
@@ -115,12 +110,12 @@ export function fitsWriteQuota(estimate: bigint, gasLimit: bigint = MAX_WRITE_GA
 }
 
 /// Signs `performData`, estimates `onReport` with the signed report's metadata, then writes the
-/// report directly to the robot (no MailboxCRE indirection). The estimate only gates the write: it
-/// is skipped if `onReport` would revert or not fit `gasLimit` (the chain's CRE quota by default).
-/// The write sends no `gasConfig` unless `gasLimit` is given, so the DON applies its default,
-/// which is the quota; requesting exactly Ethereum's per-transaction cap explicitly can be
-/// rejected. Returns the tx hash, or `null` (after logging) if skipped, if the tx failed or if
-/// `onReport` reverted inside it.
+/// report directly to the robot (no MailboxCRE indirection). The estimate only gates the write:
+/// nothing is written if `onReport` would revert or not fit `gasLimit` (the chain's CRE quota by
+/// default). The write sends no `gasConfig` unless `gasLimit` is given, so the DON applies its
+/// default, which is the quota; requesting exactly Ethereum's per-transaction cap explicitly can be
+/// rejected. Returns the tx hash; throws if nothing was written, if the tx failed or if `onReport`
+/// reverted inside it.
 export function submitReport<TConfig>(
   runtime: Runtime<TConfig>,
   evmClient: EvmClient,
@@ -128,7 +123,7 @@ export function submitReport<TConfig>(
   performData: Hex,
   label: string,
   {from, gasLimit}: SubmitOptions = {},
-): string | null {
+): string {
   const report = runtime
     .report({
       encodedPayload: hexToBase64(performData),
@@ -145,13 +140,11 @@ export function submitReport<TConfig>(
     from,
     metadata,
   });
-  if (estimate === null) return null;
   const maxGas = gasLimit ?? maxWriteGas(evmClient);
   if (!fitsWriteQuota(estimate, maxGas)) {
-    runtime.log(
-      `[${label}] estimate ${estimate} (${requiredWriteGas(estimate)} with forwarder overhead) exceeds max write gas ${maxGas} — skipping`,
+    throw new Error(
+      `[${label}] estimate ${estimate} (${requiredWriteGas(estimate)} with forwarder overhead) exceeds max write gas ${maxGas}`,
     );
-    return null;
   }
 
   const writeResult = evmClient
@@ -163,22 +156,19 @@ export function submitReport<TConfig>(
     .result();
 
   if (writeResult.txStatus !== TxStatus.SUCCESS) {
-    runtime.log(
-      `[${label}] writeReport status=${writeResult.txStatus} err=${writeResult.errorMessage ?? ''} — skipping`,
+    throw new Error(
+      `[${label}] writeReport status=${writeResult.txStatus} err=${writeResult.errorMessage ?? ''}`,
     );
-    return null;
   }
   if (!writeResult.txHash || writeResult.txHash.length === 0) {
-    runtime.log(`[${label}] writeReport returned SUCCESS but no txHash — skipping`);
-    return null;
+    throw new Error(`[${label}] writeReport returned SUCCESS but no txHash`);
   }
   const txHash = bytesToHex(writeResult.txHash);
   // The forwarder tx succeeds even when `onReport` reverts inside it.
   if (
     writeResult.receiverContractExecutionStatus === EVM_PB.ReceiverContractExecutionStatus.REVERTED
   ) {
-    runtime.log(`[${label}] onReport reverted in tx ${txHash} — skipping`);
-    return null;
+    throw new Error(`[${label}] onReport reverted in tx ${txHash}`);
   }
   return txHash;
 }

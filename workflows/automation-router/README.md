@@ -60,11 +60,13 @@ Production metadata is 64 bytes: workflow id (32), workflow name (10), workflow 
 
 ### Slot timestamps
 
-The slot timestamp is the time a cron tick was scheduled for. It does not depend on a node's clock, so every node of the DON signs the same value.
+The slot timestamp is the time a cron tick was scheduled for, set back by 60 seconds (`SLOT_DELAY_SECONDS` in `router.ts`) so that it is never later than the block the report is estimated or executed in. It does not depend on a node's clock, so every node of the DON signs the same value.
 
 - A route executes at most one report per tick.
 - A delivery that reverts does not record its slot. The same report can be delivered again, by anyone, until a newer one is executed or the max report age passes. Executors must therefore validate the request at execution time and tolerate a late delivery.
 - Once a newer slot is executed, an older report can no longer be executed.
+
+`onReport` is also `nonReentrant`: an executor cannot deliver another report from inside its `execute`.
 
 ## Routes
 
@@ -90,6 +92,7 @@ Routes are set and removed, not updated: changing a route means removing it and 
 | `setForwarder`                                  | Owner             |
 | `pauseRoute`, `pause` (one route or all routes) | Owner or guardian |
 | `unpauseRoute`, `unpause`                       | Owner             |
+| `updateGuardian`                                | Owner or guardian |
 
 Pausing is available to the guardian so that a job can be stopped quickly. Resuming is reserved to the owner. Pausing is easy, unpausing is hard (in case of compromise).
 
