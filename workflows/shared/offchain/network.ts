@@ -35,15 +35,11 @@ export function maxWriteGas(evmClient: EvmClient): bigint {
   return chainName ? maxWriteGasOf(chainName) : MAX_WRITE_GAS;
 }
 
-/// Networks whose receiver is deployed, i.e. set in the config. Throws for a network without a
-/// chain name.
+/// Networks whose receiver is deployed, i.e. set in the config.
 export function deployedNetworks<TNetwork extends {chainName: string; receiver: string}>(
   networks: readonly TNetwork[],
 ): DeployedNetwork<TNetwork>[] {
-  return networks.filter((network): network is DeployedNetwork<TNetwork> => {
-    if (!network.chainName) throw new Error('network without a chainName in the config');
-    return !!network.receiver;
-  });
+  return networks.filter((network): network is DeployedNetwork<TNetwork> => !!network.receiver);
 }
 
 /// Trigger callback that resolves the network's EVM client and runs `run` with it. Errors are

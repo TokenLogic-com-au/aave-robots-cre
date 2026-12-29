@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {WorkflowsBase} from 'aave-cre/WorkflowsBase.sol';
 import {GasCappedWorkflowsBase} from 'aave-cre/GasCappedWorkflowsBase.sol';
-import {IdDenylist} from 'aave-cre/IdDenylist.sol';
+import {IdPausable} from 'aave-cre/IdPausable.sol';
 
 contract MockRobot is WorkflowsBase {
   event Reported(bytes metadata, bytes report);
@@ -44,7 +44,7 @@ contract MockGasCappedRobot is GasCappedWorkflowsBase {
 
 /// @dev Governance robot shape: gas capped, with per-id pause. Reports the ids in `checkData`
 /// that are not paused and executes the ones in `report` that are not.
-contract MockIdDenylistRobot is GasCappedWorkflowsBase, IdDenylist {
+contract MockIdPausableRobot is GasCappedWorkflowsBase, IdPausable {
   event Executed(uint256 id);
 
   constructor(

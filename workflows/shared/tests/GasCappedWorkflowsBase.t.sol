@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {Test} from 'forge-std/Test.sol';
 
@@ -192,7 +192,8 @@ contract GasCappedWorkflowsBaseTest is Test {
   }
 
   function _setMaxGasPriceAs(address caller, uint256 maxGasPrice) internal {
-    vm.assume(maxGasPrice != 0 && maxGasPrice != MAX_GAS_PRICE);
+    maxGasPrice = bound(maxGasPrice, 1, type(uint256).max);
+    vm.assume(maxGasPrice != MAX_GAS_PRICE);
     vm.expectEmit(true, true, true, true, address(robot));
     emit IGasCappedWorkflowsBase.MaxGasPriceSet(maxGasPrice);
     vm.prank(caller);

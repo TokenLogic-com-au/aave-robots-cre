@@ -23,7 +23,7 @@ workflows/
 │   │   ├── IAaveCREReceiver.sol       # IReceiver + checkUpkeep
 │   │   ├── WorkflowsBase.sol          # base contract every robot inherits
 │   │   ├── GasCappedWorkflowsBase.sol # WorkflowsBase + gas price cap on checkUpkeep
-│   │   └── IdDenylist.sol             # per-id exclusion (proposals, payloads)
+│   │   └── IdPausable.sol             # per-id pause (proposals, payloads)
 │   ├── scripts/
 │   │   └── GovernanceOwners.sol       # owner / guardian per chain for deploy scripts
 │   ├── tests/                         # forge tests of the shared contracts
@@ -43,7 +43,7 @@ workflows/
 
 ## On-chain contract — `WorkflowsBase`
 
-Every new robot in this repo MUST inherit [`WorkflowsBase`](workflows/shared/src/WorkflowsBase.sol), which implements [`IAaveCREReceiver`](workflows/shared/src/IAaveCREReceiver.sol) and the parts every robot repeats: `OwnableWithGuardian` access control, `Rescuable` with the owner as rescue guardian, ERC165 and a global automation pause (`pauseAutomation()` by the owner or guardian, `unpauseAutomation()` by the owner). Robots implement `_onReport` and `_checkUpkeep`; while the automation is paused `checkUpkeep` reports no upkeep and `onReport` reverts. Robots gated on the gas price inherit [`GasCappedWorkflowsBase`](workflows/shared/src/GasCappedWorkflowsBase.sol) instead, and robots that pause single proposals / payloads also mix in [`IdDenylist`](workflows/shared/src/IdDenylist.sol).
+Every new robot in this repo MUST inherit [`WorkflowsBase`](workflows/shared/src/WorkflowsBase.sol), which implements [`IAaveCREReceiver`](workflows/shared/src/IAaveCREReceiver.sol) and the parts every robot repeats: `OwnableWithGuardian` access control, `Rescuable` with the owner as rescue guardian, ERC165 and a global automation pause (`pauseAutomation()` by the owner or guardian, `unpauseAutomation()` by the owner). Robots implement `_onReport` and `_checkUpkeep`; while the automation is paused `checkUpkeep` reports no upkeep and `onReport` reverts. Robots gated on the gas price inherit [`GasCappedWorkflowsBase`](workflows/shared/src/GasCappedWorkflowsBase.sol) instead, and robots that pause single proposals / payloads also mix in [`IdPausable`](workflows/shared/src/IdPausable.sol).
 
 `IAaveCREReceiver` exposes two surfaces:
 

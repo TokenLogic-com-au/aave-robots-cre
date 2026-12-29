@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
 
-/// @title IIdDenylist
+/// @title IIdPausable
 /// @author TokenLogic
 /// @notice Interface to pause the automation of single numbered items (proposals, payloads) of a
 /// robot.
 /// @dev Every new item is automated without configuration.
-interface IIdDenylist {
+interface IIdPausable {
   /// @notice Emitted when an item is paused or unpaused.
   /// @param id The id of the item.
   /// @param paused True if the item is paused, false if not.

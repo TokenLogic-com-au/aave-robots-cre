@@ -12,7 +12,7 @@ export const addressSchema = z
 export const uintSchema = z.string().regex(/^\d+$/).transform(BigInt);
 
 export const networkSchema = z.object({
-  chainName: z.string(),
+  chainName: z.string().min(1),
   isTestnet: z.boolean().default(false),
   // Empty until the receiver is deployed; the network registers no trigger meanwhile.
   receiver: addressSchema.or(z.literal('')),

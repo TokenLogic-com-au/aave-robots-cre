@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {Test, Vm} from 'forge-std/Test.sol';
 
@@ -7,19 +7,19 @@ import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
 import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
 
 import {IWorkflowsBase} from 'aave-cre/IWorkflowsBase.sol';
-import {IIdDenylist} from 'aave-cre/IIdDenylist.sol';
+import {IIdPausable} from 'aave-cre/IIdPausable.sol';
 
-import {MockIdDenylistRobot} from './mocks/MockRobots.sol';
+import {MockIdPausableRobot} from './mocks/MockRobots.sol';
 
-contract IdDenylistTest is Test {
-  MockIdDenylistRobot internal robot;
+contract IdPausableTest is Test {
+  MockIdPausableRobot internal robot;
 
   address internal owner = makeAddr('owner');
   address internal guardian = makeAddr('guardian');
   address internal anyone = makeAddr('anyone');
 
   function setUp() public {
-    robot = new MockIdDenylistRobot(address(0), 0, 0, owner, guardian);
+    robot = new MockIdPausableRobot(address(0), 0, 0, owner, guardian);
   }
 
   function test_fuzz_pauseId_byOwner(uint256 id) public {
@@ -40,7 +40,7 @@ contract IdDenylistTest is Test {
 
   function test_fuzz_pauseId_revertsWith_IdStateUnchanged(uint256 id) public {
     _pause(id);
-    vm.expectRevert(abi.encodeWithSelector(IIdDenylist.IdStateUnchanged.selector, id));
+    vm.expectRevert(abi.encodeWithSelector(IIdPausable.IdStateUnchanged.selector, id));
     vm.prank(guardian);
     robot.pauseId(id);
   }
@@ -48,7 +48,7 @@ contract IdDenylistTest is Test {
   function test_fuzz_unpauseId_byOwner(uint256 id) public {
     _pause(id);
     vm.expectEmit(true, true, true, true, address(robot));
-    emit IIdDenylist.IdPaused(id, false);
+    emit IIdPausable.IdPaused(id, false);
     vm.prank(owner);
     robot.unpauseId(id);
 
@@ -64,7 +64,7 @@ contract IdDenylistTest is Test {
   }
 
   function test_fuzz_unpauseId_revertsWith_IdStateUnchanged(uint256 id) public {
-    vm.expectRevert(abi.encodeWithSelector(IIdDenylist.IdStateUnchanged.selector, id));
+    vm.expectRevert(abi.encodeWithSelector(IIdPausable.IdStateUnchanged.selector, id));
     vm.prank(owner);
     robot.unpauseId(id);
   }
@@ -107,7 +107,7 @@ contract IdDenylistTest is Test {
 
   function _pauseIdAs(address caller, uint256 id) internal {
     vm.expectEmit(true, true, true, true, address(robot));
-    emit IIdDenylist.IdPaused(id, true);
+    emit IIdPausable.IdPaused(id, true);
     vm.prank(caller);
     robot.pauseId(id);
 

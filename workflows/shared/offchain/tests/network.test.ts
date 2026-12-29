@@ -47,12 +47,6 @@ describe('deployedNetworks', () => {
     const undeployed = {...MAINNET, chainName: 'polygon-mainnet', receiver: ''};
     expect(deployedNetworks([MAINNET, undeployed])).toEqual([MAINNET]);
   });
-
-  test('throws for a network without a chain name', () => {
-    expect(() => deployedNetworks([MAINNET, {...MAINNET, chainName: ''}])).toThrow(
-      'network without a chainName in the config',
-    );
-  });
 });
 
 describe('createNetworkHandler', () => {
