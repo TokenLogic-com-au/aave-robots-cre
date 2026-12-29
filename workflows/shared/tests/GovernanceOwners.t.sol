@@ -53,8 +53,10 @@ contract GovernanceOwnersTest is Test {
     _check(ChainIds.MONAD, GovernanceV3Monad.EXECUTOR_LVL_1, GovernanceV3Monad.GOVERNANCE_GUARDIAN);
   }
 
-  function test_get_revertsOnUnsupportedChain() public {
-    vm.expectRevert(bytes('unsupported chain'));
+  function test_get_revertsWith_UnsupportedChain() public {
+    vm.expectRevert(
+      abi.encodeWithSelector(GovernanceOwners.UnsupportedChain.selector, ChainIds.ANVIL)
+    );
     this.get(ChainIds.ANVIL);
   }
 

@@ -2,8 +2,10 @@
 pragma solidity ^0.8.28;
 
 import {OwnableWithGuardian} from 'solidity-utils/contracts/access-control/OwnableWithGuardian.sol';
+import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
 import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
 import {Rescuable} from 'aave-v4/utils/Rescuable.sol';
+import {IRescuable} from 'aave-v4/interfaces/IRescuable.sol';
 
 import {IReceiver} from './IReceiver.sol';
 import {IAaveCREReceiver} from './IAaveCREReceiver.sol';
@@ -62,10 +64,14 @@ abstract contract WorkflowsBase is IWorkflowsBase, OwnableWithGuardian, Rescuabl
       interfaceId == type(IReceiver).interfaceId ||
       interfaceId == type(IAaveCREReceiver).interfaceId ||
       interfaceId == type(IWorkflowsBase).interfaceId ||
+      interfaceId == type(IWithGuardian).interfaceId ||
+      interfaceId == type(IRescuable).interfaceId ||
       interfaceId == type(IERC165).interfaceId;
   }
 
-  /// @dev The robot's `onReport`, only reached while automation is enabled.
+  /// @dev The robot's `onReport`, only reached while automation is enabled. `onReport` is open
+  /// to anyone with any report, so each robot MUST validate it here: re-check on-chain that the
+  /// action is due, or pin the forwarder and the workflow in `metadata`.
   function _onReport(bytes calldata metadata, bytes calldata report) internal virtual;
 
   /// @dev The robot's `checkUpkeep`, only reached while `_isUpkeepAllowed` holds.

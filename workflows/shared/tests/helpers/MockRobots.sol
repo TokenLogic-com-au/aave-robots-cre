@@ -28,9 +28,10 @@ contract MockGasCappedRobot is GasCappedWorkflowsBase {
   constructor(
     address oracle_,
     uint256 maxGasPrice_,
+    uint256 maxAge_,
     address owner_,
     address guardian_
-  ) WorkflowsBase(owner_, guardian_) GasCappedWorkflowsBase(oracle_, maxGasPrice_) {}
+  ) WorkflowsBase(owner_, guardian_) GasCappedWorkflowsBase(oracle_, maxGasPrice_, maxAge_) {}
 
   function _onReport(bytes calldata, bytes calldata report) internal override {
     emit Reported(report);
@@ -49,9 +50,18 @@ contract MockIdDenylistRobot is GasCappedWorkflowsBase, IdDenylist {
   constructor(
     address oracle_,
     uint256 maxGasPrice_,
+    uint256 maxAge_,
     address owner_,
     address guardian_
-  ) WorkflowsBase(owner_, guardian_) GasCappedWorkflowsBase(oracle_, maxGasPrice_) {}
+  ) WorkflowsBase(owner_, guardian_) GasCappedWorkflowsBase(oracle_, maxGasPrice_, maxAge_) {}
+
+  function supportsInterface(
+    bytes4 interfaceId
+  ) public view override(GasCappedWorkflowsBase, IdDenylist) returns (bool) {
+    return
+      GasCappedWorkflowsBase.supportsInterface(interfaceId) ||
+      IdDenylist.supportsInterface(interfaceId);
+  }
 
   function _onReport(bytes calldata, bytes calldata report) internal override {
     uint256[] memory ids = abi.decode(report, (uint256[]));

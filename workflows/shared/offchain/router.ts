@@ -51,14 +51,15 @@ export function encodeRouterReport({
 /// Sends `payload` to `executor` through its router: reads the router from the executor and the
 /// forwarder and chain selector from the router, then signs and writes the router report with
 /// `submitReport`, estimating as the forwarder. A route that doesn't expect this workflow fails
-/// the estimate, so nothing is written. Returns the tx hash, or `null` if skipped or failed.
+/// the estimate, so nothing is written. Returns the tx hash; throws if nothing was written or the
+/// tx failed.
 export function submitRoutedReport<TConfig>(
   runtime: Runtime<TConfig>,
   evmClient: EvmClient,
   {executor, ...route}: Omit<RouterReport, 'chainSelector'> & {executor: Hex},
   label: string,
   {gasLimit}: Pick<SubmitOptions, 'gasLimit'> = {},
-): string | null {
+): string {
   const router = read(runtime, evmClient, {
     abi: EXECUTOR_ABI,
     address: executor,

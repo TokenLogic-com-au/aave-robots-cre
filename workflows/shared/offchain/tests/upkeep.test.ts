@@ -49,12 +49,12 @@ describe('createUpkeepWorkflow', () => {
     expect(checkData).toBe('0x1234');
   });
 
-  test('returns `idle` when checkUpkeep reverts', () => {
+  test('throws when checkUpkeep reverts', () => {
     EvmMock.testInstance(CHAIN_SELECTOR).callContract = () => {
       throw new Error('checkUpkeep reverted');
     };
 
-    expect(run()).toBe('No action needed');
+    expect(() => run()).toThrow('checkUpkeep call failed');
   });
 
   test('estimates and writes the performData to the receiver and returns `done` with the tx', () => {
@@ -88,7 +88,7 @@ describe('createUpkeepWorkflow', () => {
     expect(writes).toEqual([{receiver: RECEIVER}]);
   });
 
-  test('returns "submit skipped" without writing when onReport would revert', () => {
+  test('throws without writing when onReport would revert', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.callContract = checkUpkeepMock(true, PERFORM_DATA);
     const {writes} = mockWrite(evmMock);
@@ -96,21 +96,23 @@ describe('createUpkeepWorkflow', () => {
       throw new Error('NoActionCanBePerformed');
     };
 
-    expect(run()).toBe('submit skipped');
+    expect(() => run()).toThrow('onReport estimate failed');
     expect(writes).toEqual([]);
   });
 
-  test('returns "submit skipped" when the write fails', () => {
+  test('throws when the write fails', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.callContract = checkUpkeepMock(true, PERFORM_DATA);
     mockWrite(evmMock);
     evmMock.writeReport = () => ({txStatus: TxStatus.REVERTED, errorMessage: 'reverted'});
 
-    expect(run()).toBe('submit skipped');
+    expect(() => run()).toThrow('err=reverted');
   });
 
-  test('returns "Network not found" for an unknown chain', () => {
-    expect(run({...NETWORK, chainName: 'made-up-chain'})).toBe('Network not found');
+  test('throws for an unknown chain', () => {
+    expect(() => run({...NETWORK, chainName: 'made-up-chain'})).toThrow(
+      'network made-up-chain not found',
+    );
   });
 });
 

@@ -44,8 +44,8 @@ export function deployedNetworks<TNetwork extends {chainName: string; receiver: 
   );
 }
 
-/// Trigger callback that resolves the network's EVM client and runs `run` with it, turning an
-/// unknown network or a thrown error into a logged result instead of a failed execution.
+/// Trigger callback that resolves the network's EVM client and runs `run` with it. Errors are
+/// not caught, so CRE records the execution as failed; an unknown network throws too.
 export function createNetworkHandler<TConfig, TPayload = unknown>(
   network: NetworkSelector,
   label: string,
@@ -53,16 +53,8 @@ export function createNetworkHandler<TConfig, TPayload = unknown>(
 ): (runtime: Runtime<TConfig>, payload?: TPayload) => string {
   return (runtime, payload) => {
     const evmClient = getEvmClient(network);
-    if (!evmClient) {
-      runtime.log(`[${label}] network not found — skipping`);
-      return 'Network not found';
-    }
-    try {
-      return run(runtime, evmClient, payload);
-    } catch (e) {
-      runtime.log(`[${label}] failed: ${e}`);
-      return 'Processing failed';
-    }
+    if (!evmClient) throw new Error(`[${label}] network ${network.chainName} not found`);
+    return run(runtime, evmClient, payload);
   };
 }
 

@@ -101,9 +101,6 @@ export function runForTarget(
   runtime.log(`[${label}] mintable=${mintablePairs.length}/${assetCount}`);
 
   const txHash = submitReport(runtime, evmClient, target.minter, performData, label);
-  if (!txHash) {
-    return {minted: 0, skipped: Number(assetCount), assetCount};
-  }
 
   const events = findMintFeeSharesEvents(runtime, evmClient, txHash, target.hub);
   for (const pair of mintablePairs) {
