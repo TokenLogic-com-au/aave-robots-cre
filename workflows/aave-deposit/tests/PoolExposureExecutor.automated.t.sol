@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
+import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
 
 import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
 
@@ -371,7 +372,9 @@ contract PoolExposureExecutorAutomatedTest is PoolExposureExecutorBaseTest {
   }
 
   function test_pauseAutomation_revertsWith_OnlyGuardianOrOwnerInvalidCaller() public {
-    vm.expectRevert(abi.encodeWithSignature('OnlyGuardianOrOwnerInvalidCaller(address)', stranger));
+    vm.expectRevert(
+      abi.encodeWithSelector(IWithGuardian.OnlyGuardianOrOwnerInvalidCaller.selector, stranger)
+    );
     vm.prank(stranger);
     executor.pauseAutomation();
   }
@@ -405,7 +408,9 @@ contract PoolExposureExecutorAutomatedTest is PoolExposureExecutorBaseTest {
     vm.prank(guardian);
     executor.pauseAutomation();
 
-    vm.expectRevert(abi.encodeWithSignature('OnlyGuardianOrOwnerInvalidCaller(address)', stranger));
+    vm.expectRevert(
+      abi.encodeWithSelector(IWithGuardian.OnlyGuardianOrOwnerInvalidCaller.selector, stranger)
+    );
     vm.prank(stranger);
     executor.unpauseAutomation();
   }

@@ -109,12 +109,12 @@ interface IPoolExposureExecutor is IExecutorBase {
   /// @param amount The amount to withdraw.
   function withdrawV2(address pool, address reserve, uint256 amount) external;
 
-  /// @notice Withdraws an amount of a reserve from an Aave V3 Pool to the Collector.
+  /// @notice Withdraws an amount of underlying from an Aave V3 Pool to the Collector.
   /// @dev Only callable by the owner or the guardian.
   /// @param pool The address of the V3 Pool.
-  /// @param reserve The address of the reserve.
+  /// @param underlying The address of the underlying.
   /// @param amount The amount to withdraw.
-  function withdrawV3(address pool, address reserve, uint256 amount) external;
+  function withdrawV3(address pool, address underlying, uint256 amount) external;
 
   /// @notice Withdraws an amount of underlying from an Aave V4 TokenizationSpoke to the Collector.
   /// @dev Only callable by the owner or the guardian.
@@ -195,7 +195,8 @@ interface IPoolExposureExecutor is IExecutorBase {
   function pauseAutomation() external;
 
   /// @notice Unpauses the automation.
-  /// @dev Only callable by the owner or the guardian.
+  /// @dev Only callable by the owner or the guardian. A report sent before the pause can still
+  /// execute after it, until the max report age of its route elapses.
   function unpauseAutomation() external;
 
   /// @notice Sets the maximum amount per automated action of a list of underlyings.

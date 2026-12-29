@@ -17,9 +17,14 @@ import {IPoolExposureSteward} from './IPoolExposureSteward.sol';
 /// - The AutomationRouter, through `execute`: deposits and migrations into a newer version of the
 ///   protocol, bounded per underlying by a maximum amount and a cooldown. It cannot withdraw to the
 ///   Collector, move funds between instances of the same version or update the steward's guardian.
-/// - The owner and the guardian of this contract: every steward action, with no limits.
+/// - The owner and the guardian of this contract: every steward action, with no limits. This is
+///   also why the guardian can unpause the automation: it can already do by hand everything the
+///   automation does.
 /// The steward only moves Collector funds between the Collector and the pools it has approved, so
 /// the limits bound how much exposure a compromised automation can shift, not a loss of funds.
+/// A report sent before a pause can still execute after the automation is unpaused, until the max
+/// report age of its route on the AutomationRouter elapses: keep the automation paused for at least
+/// that long when a manual action must not be undone.
 contract PoolExposureExecutor is IPoolExposureExecutor, ExecutorBase, OwnableWithGuardian {
   /// @inheritdoc IPoolExposureExecutor
   IPoolExposureSteward public immutable override STEWARD;
@@ -27,13 +32,14 @@ contract PoolExposureExecutor is IPoolExposureExecutor, ExecutorBase, OwnableWit
   uint40 internal _cooldown;
   bool internal _automationPaused;
 
-  mapping(address underlying => uint256) internal _maxAmounts;
-  mapping(address underlying => uint40) internal _lastAutomatedCalls;
+  mapping(address underlying => uint256 maxAmount) internal _maxAmounts;
+  mapping(address underlying => uint40 lastCallTimestamp) internal _lastAutomatedCalls;
 
   /// @param router_ The address of the AutomationRouter allowed to call `execute`.
   /// @param steward_ The address of the PoolExposureSteward.
   /// @param cooldown_ The minimum time between automated actions on the same underlying, in seconds.
-  /// @param underlyings_ The underlyings the automation can use from deployment, with no maximum amount.
+  /// @param underlyings_ The underlyings the automation can use from deployment. Their maximum
+  /// amount is `type(uint256).max`, so only the cooldown limits them until the owner sets one.
   /// @param initialOwner_ The address of the initial owner.
   /// @param initialGuardian_ The address of the initial guardian.
   constructor(
@@ -70,8 +76,12 @@ contract PoolExposureExecutor is IPoolExposureExecutor, ExecutorBase, OwnableWit
   }
 
   /// @inheritdoc IPoolExposureExecutor
-  function withdrawV3(address pool, address reserve, uint256 amount) external onlyOwnerOrGuardian {
-    STEWARD.withdrawV3(pool, reserve, amount);
+  function withdrawV3(
+    address pool,
+    address underlying,
+    uint256 amount
+  ) external onlyOwnerOrGuardian {
+    STEWARD.withdrawV3(pool, underlying, amount);
   }
 
   /// @inheritdoc IPoolExposureExecutor
@@ -207,6 +217,8 @@ contract PoolExposureExecutor is IPoolExposureExecutor, ExecutorBase, OwnableWit
       } else if (action == Action.MigrateV3ToV4) {
         STEWARD.migrateV3toV4(call.source, call.destination, call.amount);
       } else {
+        // Not reachable while every `Action` has a branch above: decoding the payload already
+        // reverts on a value outside the enum. Kept so that a new `Action` cannot go unhandled.
         revert InvalidAction();
       }
 
@@ -223,10 +235,7 @@ contract PoolExposureExecutor is IPoolExposureExecutor, ExecutorBase, OwnableWit
     require(amount != 0 && amount <= maxAmount, InvalidAmount(underlying, amount, maxAmount));
 
     uint256 availableAt = uint256(_lastAutomatedCalls[underlying]) + _cooldown;
-    require(
-      _lastAutomatedCalls[underlying] == 0 || block.timestamp >= availableAt,
-      CooldownNotElapsed(underlying, availableAt)
-    );
+    require(block.timestamp >= availableAt, CooldownNotElapsed(underlying, availableAt));
 
     _lastAutomatedCalls[underlying] = uint40(block.timestamp);
   }

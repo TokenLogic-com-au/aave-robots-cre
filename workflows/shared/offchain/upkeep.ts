@@ -34,7 +34,7 @@ export function createUpkeepWorkflow({
       const txHash = submitReport(runtime, evmClient, network.receiver, performData, label, {
         from: network.forwarder,
       });
-      return txHash ? `${done}, tx=${txHash}` : 'submit skipped';
+      return `${done}, tx=${txHash}`;
     });
   };
 

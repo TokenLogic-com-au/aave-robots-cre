@@ -7,6 +7,7 @@ import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
 import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
 
 import {IWorkflowsBase} from 'aave-cre/IWorkflowsBase.sol';
+import {IGasCappedWorkflowsBase} from 'aave-cre/IGasCappedWorkflowsBase.sol';
 import {IIdDenylist} from 'aave-cre/IIdDenylist.sol';
 
 import {MockIdDenylistRobot} from './mocks/MockRobots.sol';
@@ -19,7 +20,17 @@ contract IdDenylistTest is Test {
   address internal anyone = makeAddr('anyone');
 
   function setUp() public {
-    robot = new MockIdDenylistRobot(address(0), 0, owner, guardian);
+    robot = new MockIdDenylistRobot(address(0), 0, 0, owner, guardian);
+  }
+
+  function test_supportsInterface() public view {
+    assertTrue(robot.supportsInterface(type(IIdDenylist).interfaceId), 'IIdDenylist');
+    assertTrue(
+      robot.supportsInterface(type(IGasCappedWorkflowsBase).interfaceId),
+      'IGasCappedWorkflowsBase'
+    );
+    assertTrue(robot.supportsInterface(type(IWorkflowsBase).interfaceId), 'IWorkflowsBase');
+    assertFalse(robot.supportsInterface(0xffffffff), 'invalid interface id');
   }
 
   function test_fuzz_disableId_byOwner(uint256 id) public {

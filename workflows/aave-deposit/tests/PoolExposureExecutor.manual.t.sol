@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
+
 import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
 
 import {IPoolExposureExecutor} from '../src/IPoolExposureExecutor.sol';
@@ -163,8 +165,8 @@ contract PoolExposureExecutorManualTest is PoolExposureExecutorBaseTest {
 
     for (uint256 i = 0; i < callers.length; i++) {
       address caller = callers[i];
-      bytes memory err = abi.encodeWithSignature(
-        'OnlyGuardianOrOwnerInvalidCaller(address)',
+      bytes memory err = abi.encodeWithSelector(
+        IWithGuardian.OnlyGuardianOrOwnerInvalidCaller.selector,
         caller
       );
       vm.startPrank(caller);

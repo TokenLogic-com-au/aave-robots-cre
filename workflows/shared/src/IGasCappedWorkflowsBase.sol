@@ -6,11 +6,12 @@ import {IWorkflowsBase} from './IWorkflowsBase.sol';
 /// @title IGasCappedWorkflowsBase
 /// @author Aave Labs
 /// @notice Robot whose `checkUpkeep` reports no upkeep while a Chainlink gas price feed is
-/// above a cap. Deployed without a feed, the robot is not capped.
+/// above a cap or stale. Deployed without a feed, the robot is not capped.
 interface IGasCappedWorkflowsBase is IWorkflowsBase {
   /// @notice Emitted at construction with the gas price feed.
   /// @param gasPriceOracle The gas price feed, or the zero address if the robot is not gas capped.
-  event GasPriceOracleSet(address indexed gasPriceOracle);
+  /// @param gasPriceMaxAge Seconds since its last update after which the feed answer is stale.
+  event GasPriceOracleSet(address indexed gasPriceOracle, uint256 gasPriceMaxAge);
 
   /// @notice Emitted when the maximum gas price is updated.
   /// @param maxGasPrice The new maximum gas price, in wei.
@@ -23,6 +24,10 @@ interface IGasCappedWorkflowsBase is IWorkflowsBase {
   /// every upkeep.
   error InvalidMaxGasPrice();
 
+  /// @notice Thrown when a capped robot is deployed with a zero max feed age, which would stop
+  /// every upkeep.
+  error InvalidGasPriceMaxAge();
+
   /// @notice Thrown when setting the maximum gas price to its current value.
   error MaxGasPriceUnchanged();
 
@@ -34,10 +39,14 @@ interface IGasCappedWorkflowsBase is IWorkflowsBase {
   /// address if the robot is not gas capped.
   function GAS_PRICE_ORACLE() external view returns (address);
 
+  /// @notice Seconds since its last update after which the gas price feed answer is stale, or
+  /// zero if the robot is not gas capped.
+  function GAS_PRICE_MAX_AGE() external view returns (uint256);
+
   /// @notice The gas price above which `checkUpkeep` reports no upkeep, in wei.
   function getMaxGasPrice() external view returns (uint256);
 
-  /// @notice Whether the gas price feed answer is at or below the maximum gas price. Always
-  /// true without a feed.
+  /// @notice Whether the gas price feed answer is at or below the maximum gas price and updated
+  /// within `GAS_PRICE_MAX_AGE`. Always true without a feed.
   function isGasPriceInRange() external view returns (bool);
 }

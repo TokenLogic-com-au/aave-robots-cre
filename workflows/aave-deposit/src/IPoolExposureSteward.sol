@@ -4,8 +4,9 @@ pragma solidity ^0.8.0;
 /// @title IPoolExposureSteward
 /// @author TokenLogic
 /// @notice The functions of the Aave PoolExposureSteward available to its guardian.
-/// @dev Every action starts and ends on the Collector, and only reaches pools and TokenizationSpokes
-/// approved on the steward.
+/// @dev Subset of `IPoolExposureSteward` in aave-stewards-dao, at commit 3778b00 of its `aave-v4`
+/// branch: the functions of its owner and its views are left out. Every action starts and ends on
+/// the Collector, and only reaches pools and TokenizationSpokes approved on the steward.
 interface IPoolExposureSteward {
   /// @notice Deposits an amount of a reserve from the Collector into an Aave V3 Pool.
   /// @param pool The address of the V3 Pool.
@@ -25,11 +26,11 @@ interface IPoolExposureSteward {
   /// @param amount The amount to withdraw.
   function withdrawV2(address pool, address reserve, uint256 amount) external;
 
-  /// @notice Withdraws an amount of a reserve from an Aave V3 Pool to the Collector.
+  /// @notice Withdraws an amount of underlying from an Aave V3 Pool to the Collector.
   /// @param pool The address of the V3 Pool.
-  /// @param reserve The address of the reserve.
+  /// @param underlying The address of the underlying.
   /// @param amount The amount to withdraw.
-  function withdrawV3(address pool, address reserve, uint256 amount) external;
+  function withdrawV3(address pool, address underlying, uint256 amount) external;
 
   /// @notice Withdraws an amount of underlying from an Aave V4 TokenizationSpoke to the Collector.
   /// @param tokenizationSpoke The address of the TokenizationSpoke.

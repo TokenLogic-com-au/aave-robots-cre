@@ -111,7 +111,7 @@ describe('submitRoutedReport', () => {
     expect(writes).toEqual([{receiver: ROUTER}]);
   });
 
-  test('writes nothing when the router would reject the report', () => {
+  test('throws without writing when the router would reject the report', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     mockReads(evmMock);
     const {writes} = mockWrite(evmMock);
@@ -119,7 +119,9 @@ describe('submitRoutedReport', () => {
       throw new Error('execution reverted');
     };
 
-    expect(submitRoutedReport(newTestRuntime(), evmClient(), route, LABEL)).toBeNull();
+    expect(() => submitRoutedReport(newTestRuntime(), evmClient(), route, LABEL)).toThrow(
+      'onReport estimate failed',
+    );
     expect(writes).toEqual([]);
   });
 });
