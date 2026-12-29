@@ -22,12 +22,12 @@ import {IWorkflowsBase} from './IWorkflowsBase.sol';
 abstract contract WorkflowsBase is IWorkflowsBase, OwnableWithGuardian, Rescuable {
   bool internal _automationPaused;
 
-  /// @param initialOwner The address of the initial owner.
-  /// @param initialGuardian The address of the initial guardian.
+  /// @param initialOwner_ The address of the initial owner.
+  /// @param initialGuardian_ The address of the initial guardian.
   constructor(
-    address initialOwner,
-    address initialGuardian
-  ) OwnableWithGuardian(initialOwner, initialGuardian) {}
+    address initialOwner_,
+    address initialGuardian_
+  ) OwnableWithGuardian(initialOwner_, initialGuardian_) {}
 
   /// @inheritdoc IReceiver
   function onReport(bytes calldata metadata, bytes calldata report) external {

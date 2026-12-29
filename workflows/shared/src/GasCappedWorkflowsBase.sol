@@ -22,21 +22,21 @@ abstract contract GasCappedWorkflowsBase is WorkflowsBase, IGasCappedWorkflowsBa
 
   uint256 internal _maxGasPrice;
 
-  /// @param gasPriceOracle Chainlink gas price feed, or the zero address for no cap.
-  /// @param maxGasPrice The initial max gas price, in wei. Non-zero with a feed, zero without.
-  /// @param gasPriceMaxAge Seconds since its last update after which the feed answer is stale.
+  /// @param gasPriceOracle_ Chainlink gas price feed, or the zero address for no cap.
+  /// @param maxGasPrice_ The initial max gas price, in wei. Non-zero with a feed, zero without.
+  /// @param gasPriceMaxAge_ Seconds since its last update after which the feed answer is stale.
   /// Non-zero with a feed, zero without.
-  constructor(address gasPriceOracle, uint256 maxGasPrice, uint256 gasPriceMaxAge) {
-    if (gasPriceOracle != address(0)) {
-      require(maxGasPrice != 0, InvalidMaxGasPrice());
-      require(gasPriceMaxAge != 0, InvalidGasPriceMaxAge());
-      GAS_PRICE_ORACLE = gasPriceOracle;
-      GAS_PRICE_MAX_AGE = gasPriceMaxAge;
+  constructor(address gasPriceOracle_, uint256 maxGasPrice_, uint256 gasPriceMaxAge_) {
+    if (gasPriceOracle_ != address(0)) {
+      require(maxGasPrice_ != 0, InvalidMaxGasPrice());
+      require(gasPriceMaxAge_ != 0, InvalidGasPriceMaxAge());
+      GAS_PRICE_ORACLE = gasPriceOracle_;
+      GAS_PRICE_MAX_AGE = gasPriceMaxAge_;
     } else {
-      require(maxGasPrice == 0 && gasPriceMaxAge == 0, GasPriceCapNotSupported());
+      require(maxGasPrice_ == 0 && gasPriceMaxAge_ == 0, GasPriceCapNotSupported());
     }
-    emit GasPriceOracleSet(gasPriceOracle, gasPriceMaxAge);
-    _setMaxGasPrice(maxGasPrice);
+    emit GasPriceOracleSet(gasPriceOracle_, gasPriceMaxAge_);
+    _setMaxGasPrice(maxGasPrice_);
   }
 
   /// @inheritdoc IGasCappedWorkflowsBase
