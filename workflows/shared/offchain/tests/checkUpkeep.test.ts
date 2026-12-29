@@ -61,20 +61,20 @@ describe('shouldSubmit', () => {
     expect(shouldSubmit(newTestRuntime(), evmClient(), RECEIVER, '0x', LABEL)).toBeNull();
   });
 
-  test('returns null and logs when checkUpkeep reverts', () => {
+  test('throws when the checkUpkeep call fails', () => {
     EvmMock.testInstance(CHAIN_SELECTOR).callContract = () => {
       throw new Error('boom');
     };
-    const runtime = newTestRuntime();
-    expect(shouldSubmit(runtime, evmClient(), RECEIVER, '0x', LABEL)).toBeNull();
-    expect(runtime.getLogs().some((l) => l.includes('checkUpkeep reverted — skipping'))).toBe(true);
+    expect(() => shouldSubmit(newTestRuntime(), evmClient(), RECEIVER, '0x', LABEL)).toThrow(
+      /\[test\] checkUpkeep call failed: .*boom/,
+    );
   });
 
-  test('returns null and logs when checkUpkeep returns no data', () => {
+  test('throws when checkUpkeep returns no data', () => {
     EvmMock.testInstance(CHAIN_SELECTOR).callContract = () => ({data: new Uint8Array()});
-    const runtime = newTestRuntime();
-    expect(shouldSubmit(runtime, evmClient(), RECEIVER, '0x', LABEL)).toBeNull();
-    expect(runtime.getLogs().some((l) => l.includes('empty data'))).toBe(true);
+    expect(() => shouldSubmit(newTestRuntime(), evmClient(), RECEIVER, '0x', LABEL)).toThrow(
+      '[test] checkUpkeep returned no data',
+    );
   });
 
   test('reads at the given block number', () => {
@@ -126,13 +126,13 @@ describe('estimateOnReport', () => {
     expect(call).toEqual({from: FORWARDER, args: [WORKFLOW_ID, PERFORM_DATA]});
   });
 
-  test('returns null and logs when the estimate reverts', () => {
+  test('throws when the estimate reverts', () => {
     EvmMock.testInstance(CHAIN_SELECTOR).estimateGas = () => {
       throw new Error('NoActionCanBePerformed');
     };
-    const runtime = newTestRuntime();
-    expect(estimateOnReport(runtime, evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
-    expect(runtime.getLogs().some((l) => l.includes('estimateGas failed'))).toBe(true);
+    expect(() =>
+      estimateOnReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL),
+    ).toThrow(/\[test\] onReport estimate failed: .*NoActionCanBePerformed/);
   });
 });
 
@@ -207,7 +207,7 @@ describe('submitReport', () => {
     expect(bytesToHex(rawReport!).endsWith(PERFORM_DATA.slice(2))).toBe(true);
   });
 
-  test('skips the write when the estimate reverts', () => {
+  test('throws without writing when the estimate reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.estimateGas = () => {
       throw new Error('stale');
@@ -218,11 +218,13 @@ describe('submitReport', () => {
       return success();
     };
 
-    expect(submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
+    expect(() =>
+      submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL),
+    ).toThrow('onReport estimate failed');
     expect(written).toBe(false);
   });
 
-  test('skips the write and logs when the estimate exceeds the quota', () => {
+  test('throws without writing when the estimate exceeds the quota', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.estimateGas = () => ({gas: ETHEREUM_MAX_ESTIMATE + 1n});
     let written = false;
@@ -231,13 +233,13 @@ describe('submitReport', () => {
       return success();
     };
 
-    const runtime = newTestRuntime();
-    expect(submitReport(runtime, evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
+    expect(() =>
+      submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL),
+    ).toThrow('exceeds max write gas');
     expect(written).toBe(false);
-    expect(runtime.getLogs().some((l) => l.includes('exceeds max write gas'))).toBe(true);
   });
 
-  test('skips the write when the estimate exceeds a custom gas limit', () => {
+  test('throws without writing when the estimate exceeds a custom gas limit', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.estimateGas = () => ({gas: 5_000_000n});
     let written = false;
@@ -246,11 +248,11 @@ describe('submitReport', () => {
       return success();
     };
 
-    expect(
+    expect(() =>
       submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL, {
         gasLimit: 1_000_000n,
       }),
-    ).toBeNull();
+    ).toThrow('exceeds max write gas 1000000');
     expect(written).toBe(false);
   });
 
@@ -265,31 +267,33 @@ describe('submitReport', () => {
     };
 
     const client = getEvmClient({chainName: avalanche})!;
-    expect(submitReport(newTestRuntime(), client, RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
+    expect(() => submitReport(newTestRuntime(), client, RECEIVER, PERFORM_DATA, LABEL)).toThrow(
+      `exceeds max write gas ${MAX_WRITE_GAS}`,
+    );
     expect(written).toBe(false);
   });
 
-  test('returns null and logs when the tx fails', () => {
+  test('throws when the tx fails', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.estimateGas = () => ({gas: 1n});
     evmMock.writeReport = () => ({txStatus: TxStatus.REVERTED, errorMessage: 'out of gas'});
 
-    const runtime = newTestRuntime();
-    expect(submitReport(runtime, evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
-    expect(runtime.getLogs().some((l) => l.includes('out of gas'))).toBe(true);
+    expect(() =>
+      submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL),
+    ).toThrow('out of gas');
   });
 
-  test('returns null and logs when the tx has no hash', () => {
+  test('throws when the tx has no hash', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.estimateGas = () => ({gas: 1n});
     evmMock.writeReport = () => ({txStatus: TxStatus.SUCCESS, txHash: new Uint8Array()});
 
-    const runtime = newTestRuntime();
-    expect(submitReport(runtime, evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
-    expect(runtime.getLogs().some((l) => l.includes('no txHash'))).toBe(true);
+    expect(() =>
+      submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL),
+    ).toThrow('no txHash');
   });
 
-  test('returns null and logs when onReport reverts inside the forwarder tx', () => {
+  test('throws when onReport reverts inside the forwarder tx', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.estimateGas = () => ({gas: 1n});
     evmMock.writeReport = () => ({
@@ -297,10 +301,8 @@ describe('submitReport', () => {
       receiverContractExecutionStatus: EVM_PB.ReceiverContractExecutionStatus.REVERTED,
     });
 
-    const runtime = newTestRuntime();
-    expect(submitReport(runtime, evmClient(), RECEIVER, PERFORM_DATA, LABEL)).toBeNull();
-    expect(runtime.getLogs().some((l) => l.includes(`onReport reverted in tx ${TX_HASH}`))).toBe(
-      true,
-    );
+    expect(() =>
+      submitReport(newTestRuntime(), evmClient(), RECEIVER, PERFORM_DATA, LABEL),
+    ).toThrow(`onReport reverted in tx ${TX_HASH}`);
   });
 });

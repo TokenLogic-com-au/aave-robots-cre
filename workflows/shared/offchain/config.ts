@@ -1,12 +1,12 @@
 import {getAddress, isAddress, type Address} from 'viem';
 import {z} from 'zod';
 
-// Config addresses are typed by hand and viem checks EIP-55 casing strictly when encoding,
-// so normalize on parse. Casing is not checksum-verified.
+// Lowercase addresses are accepted as is; mixed-case ones must carry a valid EIP-55 checksum.
+// Parsed addresses are checksummed, as viem expects when encoding.
 export const addressSchema = z
   .string()
-  .refine((a) => isAddress(a, {strict: false}), 'invalid address')
-  .transform((a): Address => getAddress(a.toLowerCase()));
+  .refine((a) => isAddress(a, {strict: a !== a.toLowerCase()}), 'invalid address or checksum')
+  .transform((a): Address => getAddress(a));
 
 // Decimal string, since JSON numbers lose precision above 2^53.
 export const uintSchema = z.string().regex(/^\d+$/).transform(BigInt);

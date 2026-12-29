@@ -121,9 +121,6 @@ export function runForTarget(
   runtime.log(`[${label}] mintable=${mintablePairs.length}/${assetCount}`);
 
   const txHash = submitReport(runtime, evmClient, target.minter, performData, label);
-  if (!txHash) {
-    return {minted: 0, skipped: Number(assetCount), assetCount};
-  }
 
   const events = findMintFeeSharesEvents(runtime, evmClient, txHash, target.hub);
   for (const pair of mintablePairs) {
@@ -154,19 +151,11 @@ export const createTargetHandler = (network: NetworkConfig, target: Target) => {
       chainSelectorName: network.chainName,
       isTestnet: network.isTestnet,
     });
-    if (!cre_network) {
-      runtime.log(`[${label}] network not found — skipping`);
-      return 'Network not found';
-    }
+    if (!cre_network) throw new Error(`[${label}] network ${network.chainName} not found`);
     const evmClient = new cre.capabilities.EVMClient(cre_network.chainSelector.selector);
 
-    try {
-      const res = runForTarget(runtime, evmClient, network, target);
-      return `evaluated ${res.assetCount} assets, minted ${res.minted}, skipped ${res.skipped}`;
-    } catch (e) {
-      runtime.log(`[${label}] failed: ${e}`);
-      return 'Processing failed';
-    }
+    const res = runForTarget(runtime, evmClient, network, target);
+    return `evaluated ${res.assetCount} assets, minted ${res.minted}, skipped ${res.skipped}`;
   };
 };
 

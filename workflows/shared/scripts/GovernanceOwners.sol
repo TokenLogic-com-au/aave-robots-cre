@@ -17,6 +17,10 @@ import {GovernanceV3Monad} from 'aave-address-book/GovernanceV3Monad.sol';
 /// @notice Owner and guardian of a robot on each chain: the chain's Aave Governance V3 short
 /// executor and governance guardian.
 library GovernanceOwners {
+  /// @notice Thrown for a chain without Aave Governance V3 owners.
+  /// @param chainId The chain id.
+  error UnsupportedChain(uint256 chainId);
+
   function get(uint256 chainId) internal pure returns (address owner, address guardian) {
     if (chainId == ChainIds.MAINNET) {
       return (GovernanceV3Ethereum.EXECUTOR_LVL_1, GovernanceV3Ethereum.GOVERNANCE_GUARDIAN);
@@ -45,6 +49,6 @@ library GovernanceOwners {
     if (chainId == ChainIds.MONAD) {
       return (GovernanceV3Monad.EXECUTOR_LVL_1, GovernanceV3Monad.GOVERNANCE_GUARDIAN);
     }
-    revert('unsupported chain');
+    revert UnsupportedChain(chainId);
   }
 }
