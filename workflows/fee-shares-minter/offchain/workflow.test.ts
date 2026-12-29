@@ -10,10 +10,12 @@ import {
 } from 'viem';
 
 import {IHubABI} from '../../shared/offchain/abi/IHub';
+import {MAX_WRITE_GAS} from '../../shared/offchain/constants';
 import {
   dispatchCallContract,
   mockLog,
   mockReceipt,
+  robotErrorOf,
   type HubAssetPair,
 } from '../../shared/offchain/testing/mocks';
 import {AaveV4Ethereum, hubsFor} from '../../shared/offchain/addresses';
@@ -73,7 +75,7 @@ describe('fee-shares-minter workflow', () => {
     expect(handle(runtime as never)).toBe('evaluated 3 assets, minted 0, skipped 3');
   });
 
-  test('throws when checkUpkeep reverts', () => {
+  test('throws CHECK_UPKEEP_FAILED when checkUpkeep reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     let firstCall = true;
     evmMock.callContract = (req: never) => {
@@ -86,12 +88,12 @@ describe('fee-shares-minter workflow', () => {
       throw new Error('checkUpkeep reverted');
     };
 
-    expect(() => handle(makeRuntime() as never)).toThrow(
-      `[${CHAIN_NAME}:${HUB}] checkUpkeep call failed`,
-    );
+    const error = robotErrorOf(() => handle(makeRuntime() as never));
+    expect(error.code).toBe('CHECK_UPKEEP_FAILED');
+    expect(error.message).toStartWith(`[${CHAIN_NAME}:${HUB}] CHECK_UPKEEP_FAILED`);
   });
 
-  test('throws when the onReport estimate reverts', () => {
+  test('throws ESTIMATE_REVERTED when the onReport estimate reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.callContract = dispatchCallContract({
       getAssetCount: () => 2n,
@@ -106,15 +108,31 @@ describe('fee-shares-minter workflow', () => {
       return {txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)};
     };
 
-    expect(() => handle(makeRuntime() as never)).toThrow(
-      `[${CHAIN_NAME}:${HUB}] onReport estimate failed`,
-    );
+    expect(robotErrorOf(() => handle(makeRuntime() as never)).code).toBe('ESTIMATE_REVERTED');
     expect(written).toBe(false);
   });
 
   test('throws for an unknown network', () => {
     const unknown = createTargetHandler({...NETWORK, chainName: 'not-a-chain'}, TARGET);
     expect(() => unknown(makeRuntime() as never)).toThrow('network not-a-chain not found');
+  });
+
+  test('writes up to the Ethereum quota', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    evmMock.callContract = dispatchCallContract({
+      getAssetCount: () => 1n,
+      checkUpkeep: (pairs) => ({upkeepNeeded: true, mintable: pairs}),
+    });
+    evmMock.estimateGas = () => ({gas: MAX_WRITE_GAS});
+    let written = false;
+    evmMock.writeReport = () => {
+      written = true;
+      return {txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)};
+    };
+    evmMock.getTransactionReceipt = () => ({receipt: mockReceipt({txHash: TX_HASH})});
+
+    handle(makeRuntime() as never);
+    expect(written).toBe(true);
   });
 
   test('submits one batched tx and parses MintFeeShares for every mintable asset', () => {

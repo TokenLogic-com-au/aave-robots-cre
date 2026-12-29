@@ -2,28 +2,32 @@
 pragma solidity ^0.8.0;
 
 /// @title IIdDenylist
-/// @author Aave Labs
-/// @notice Exclusion of single numbered items (proposals, payloads) from a robot's automation.
-/// Every new item is automated without configuration.
+/// @author TokenLogic
+/// @notice Interface to pause the automation of single numbered items (proposals, payloads) of a
+/// robot.
+/// @dev Every new item is automated without configuration.
 interface IIdDenylist {
-  /// @notice Emitted when an item is excluded from or included back into automation.
-  /// @param id The item id.
-  /// @param disabled Whether the item is now excluded from automation.
-  event IdDisabled(uint256 indexed id, bool disabled);
+  /// @notice Emitted when an item is paused or unpaused.
+  /// @param id The id of the item.
+  /// @param paused True if the item is paused, false if not.
+  event IdPaused(uint256 indexed id, bool paused);
 
-  /// @notice Thrown when enabling / disabling an item that already has that status.
-  /// @param id The item id.
-  error IdStatusUnchanged(uint256 id);
+  /// @notice Thrown when an item is already in the requested pause state.
+  /// @param id The id of the item.
+  error IdStateUnchanged(uint256 id);
 
-  /// @notice Include a previously disabled item back into automation. Owner only.
-  /// @param id The item id. Must be currently disabled.
-  function enableId(uint256 id) external;
+  /// @notice Pauses the automation of an item.
+  /// @dev Only callable by the owner or the guardian.
+  /// @param id The id of the item.
+  function pauseId(uint256 id) external;
 
-  /// @notice Exclude an item from automation. Owner or guardian.
-  /// @param id The item id. Must not be disabled already.
-  function disableId(uint256 id) external;
+  /// @notice Unpauses the automation of an item.
+  /// @dev Only callable by the owner.
+  /// @param id The id of the item.
+  function unpauseId(uint256 id) external;
 
-  /// @notice Whether an item is excluded from automation.
-  /// @param id The item id.
-  function isIdDisabled(uint256 id) external view returns (bool);
+  /// @notice Returns the pause state of an item.
+  /// @param id The id of the item.
+  /// @return True if the item is paused, false if not.
+  function isIdPaused(uint256 id) external view returns (bool);
 }

@@ -10,6 +10,7 @@ import {
   type Hex,
 } from 'viem';
 import {IAaveCREReceiverABI} from '../abi/IAaveCREReceiver';
+import {RobotError} from '../errors';
 
 const EMPTY_HASH = new Uint8Array(32);
 const EMPTY_ADDR = new Uint8Array(20);
@@ -28,6 +29,17 @@ export const GET_ASSET_COUNT_SELECTOR = toFunctionSelector(
 export const CHECK_UPKEEP_SELECTOR = toFunctionSelector(
   'function checkUpkeep(bytes) view returns (bool, bytes)',
 );
+
+/// The `RobotError` `fn` throws; rethrows anything else.
+export function robotErrorOf(fn: () => unknown): RobotError {
+  try {
+    fn();
+  } catch (e) {
+    if (e instanceof RobotError) return e;
+    throw e;
+  }
+  throw new Error('expected a RobotError, nothing was thrown');
+}
 
 export type CallContractInput = {call: {data: Uint8Array; to: Uint8Array}};
 

@@ -44,17 +44,16 @@ DEPLOY_CHAIN_XLayer := xlayer
 DEPLOY_CHAIN_Mantle := mantle
 DEPLOY_CHAIN_MegaEth := megaeth
 
-# Tenderly virtual testnets verify against <rpc-url>/verify with a custom verifier;
-# other chains use the default Etherscan verifier (foundry.toml [etherscan] + ETHERSCAN_API_KEY).
+# Tenderly virtual testnets verify against <rpc-url>/verify with a custom verifier, and chains
+# whose explorer isn't on Etherscan with their own; the rest use the default Etherscan verifier
+# (foundry.toml [etherscan] + ETHERSCAN_API_KEY).
 DEPLOY_VERIFIER_Devnet := --verifier custom --verifier-url $(RPC_TENDERLY_DEVNET)/verify
-
-# Allowed `env`s for a robot whose deploy script doesn't revert on chains it doesn't support.
-DEPLOY_ENVS_fee-shares-minter := Mainnet Devnet
+DEPLOY_VERIFIER_Ink := --verifier blockscout --verifier-url https://explorer.inkonchain.com/api/
+DEPLOY_VERIFIER_XLayer := --verifier oklink --verifier-url https://www.oklink.com/api/v5/explorer/contract/verify-source-code-plugin/xlayer
 
 # make deploy-<robot> env=<Chain> [dry=1]: runs the robot's only scripts/Deploy*.s.sol, whose
 # contract is named after the file.
 deploy-% :; @script="$(wildcard workflows/$*/scripts/Deploy*.s.sol)"; \
 	[ "$$(echo $$script | wc -w)" -eq 1 ] || { echo "ERROR: expected one workflows/$*/scripts/Deploy*.s.sol"; exit 1; }; \
 	[ -n "$(DEPLOY_CHAIN_${env})" ] || { echo "ERROR: unknown env '${env}'"; exit 1; }; \
-	case " $(or $(DEPLOY_ENVS_$*),${env}) " in *" ${env} "*) ;; *) echo "ERROR: pass env= one of: $(DEPLOY_ENVS_$*)"; exit 1;; esac; \
 	$(MAKE) deploy-account contract=$$script:$$(basename $$script .s.sol) chain=$(DEPLOY_CHAIN_${env}) verifier="$(DEPLOY_VERIFIER_${env})" dry=${dry}

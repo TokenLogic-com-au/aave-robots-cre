@@ -2,45 +2,38 @@
 pragma solidity ^0.8.28;
 
 import {OwnableWithGuardian} from 'solidity-utils/contracts/access-control/OwnableWithGuardian.sol';
-import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
 
 import {IIdDenylist} from './IIdDenylist.sol';
 
 /// @title IdDenylist
-/// @author Aave Labs
-/// @notice Lets the owner or guardian exclude single ids from automation, e.g. a proposal the
-/// robot should leave alone. Mixed into a `WorkflowsBase` robot next to its global switch.
-/// @dev The denylist is not applied here: robots inheriting it MUST skip ids for which
-/// `isIdDisabled(id)` holds in both `_checkUpkeep` and `_onReport`. Not a `WorkflowsBase`
-/// itself so it combines with `GasCappedWorkflowsBase`; robots override `supportsInterface`
-/// with both bases.
-abstract contract IdDenylist is IERC165, OwnableWithGuardian, IIdDenylist {
-  mapping(uint256 id => bool) internal _disabledIds;
+/// @author TokenLogic
+/// @notice Lets the owner or guardian pause single ids, e.g. a proposal the robot should leave
+/// alone. Mixed into a `WorkflowsBase` robot next to its global pause.
+/// @dev The pause is not applied here: robots inheriting it MUST skip ids for which
+/// `isIdPaused(id)` holds in both `_checkUpkeep` and `_onReport`. Not a `WorkflowsBase` itself so
+/// it combines with `GasCappedWorkflowsBase`.
+abstract contract IdDenylist is OwnableWithGuardian, IIdDenylist {
+  mapping(uint256 id => bool) internal _pausedIds;
 
   /// @inheritdoc IIdDenylist
-  function enableId(uint256 id) external onlyOwner {
-    require(_disabledIds[id], IdStatusUnchanged(id));
-    _setIdDisabled(id, false);
-  }
-
-  /// @inheritdoc IIdDenylist
-  function disableId(uint256 id) external onlyOwnerOrGuardian {
-    require(!_disabledIds[id], IdStatusUnchanged(id));
-    _setIdDisabled(id, true);
+  function pauseId(uint256 id) external onlyOwnerOrGuardian {
+    require(!_pausedIds[id], IdStateUnchanged(id));
+    _setIdPaused(id, true);
   }
 
   /// @inheritdoc IIdDenylist
-  function isIdDisabled(uint256 id) public view returns (bool) {
-    return _disabledIds[id];
+  function unpauseId(uint256 id) external onlyOwner {
+    require(_pausedIds[id], IdStateUnchanged(id));
+    _setIdPaused(id, false);
   }
 
-  /// @inheritdoc IERC165
-  function supportsInterface(bytes4 interfaceId) public view virtual returns (bool) {
-    return interfaceId == type(IIdDenylist).interfaceId;
+  /// @inheritdoc IIdDenylist
+  function isIdPaused(uint256 id) public view returns (bool) {
+    return _pausedIds[id];
   }
 
-  function _setIdDisabled(uint256 id, bool disabled) internal {
-    _disabledIds[id] = disabled;
-    emit IdDisabled(id, disabled);
+  function _setIdPaused(uint256 id, bool paused) internal {
+    _pausedIds[id] = paused;
+    emit IdPaused(id, paused);
   }
 }

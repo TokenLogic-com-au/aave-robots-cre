@@ -8,9 +8,10 @@ import {WorkflowsBase} from './WorkflowsBase.sol';
 import {IGasCappedWorkflowsBase} from './IGasCappedWorkflowsBase.sol';
 
 /// @title GasCappedWorkflowsBase
-/// @author Aave Labs
-/// @notice `WorkflowsBase` whose `checkUpkeep` reports no upkeep while the gas price is above
-/// a cap, or the feed has not updated within `GAS_PRICE_MAX_AGE`.
+/// @author TokenLogic
+/// @notice `WorkflowsBase` whose `checkUpkeep` reports no upkeep while the gas price is above a
+/// cap. A feed answer older than `GAS_PRICE_MAX_AGE` is ignored: the robot is not capped until
+/// the feed updates.
 /// @dev Only `checkUpkeep` is gated: a report already in flight still executes.
 abstract contract GasCappedWorkflowsBase is WorkflowsBase, IGasCappedWorkflowsBase {
   /// @inheritdoc IGasCappedWorkflowsBase
@@ -21,21 +22,21 @@ abstract contract GasCappedWorkflowsBase is WorkflowsBase, IGasCappedWorkflowsBa
 
   uint256 internal _maxGasPrice;
 
-  /// @param gasPriceOracle_ Chainlink gas price feed, or the zero address for no cap.
-  /// @param maxGasPrice_ The initial max gas price, in wei. Non-zero with a feed, zero without.
-  /// @param gasPriceMaxAge_ Seconds since its last update after which the feed answer is stale.
+  /// @param gasPriceOracle Chainlink gas price feed, or the zero address for no cap.
+  /// @param maxGasPrice The initial max gas price, in wei. Non-zero with a feed, zero without.
+  /// @param gasPriceMaxAge Seconds since its last update after which the feed answer is stale.
   /// Non-zero with a feed, zero without.
-  constructor(address gasPriceOracle_, uint256 maxGasPrice_, uint256 gasPriceMaxAge_) {
-    if (gasPriceOracle_ != address(0)) {
-      require(maxGasPrice_ != 0, InvalidMaxGasPrice());
-      require(gasPriceMaxAge_ != 0, InvalidGasPriceMaxAge());
-      GAS_PRICE_ORACLE = gasPriceOracle_;
-      GAS_PRICE_MAX_AGE = gasPriceMaxAge_;
+  constructor(address gasPriceOracle, uint256 maxGasPrice, uint256 gasPriceMaxAge) {
+    if (gasPriceOracle != address(0)) {
+      require(maxGasPrice != 0, InvalidMaxGasPrice());
+      require(gasPriceMaxAge != 0, InvalidGasPriceMaxAge());
+      GAS_PRICE_ORACLE = gasPriceOracle;
+      GAS_PRICE_MAX_AGE = gasPriceMaxAge;
     } else {
-      require(maxGasPrice_ == 0 && gasPriceMaxAge_ == 0, GasPriceCapNotSupported());
+      require(maxGasPrice == 0 && gasPriceMaxAge == 0, GasPriceCapNotSupported());
     }
-    emit GasPriceOracleSet(gasPriceOracle_, gasPriceMaxAge_);
-    _setMaxGasPrice(maxGasPrice_);
+    emit GasPriceOracleSet(gasPriceOracle, gasPriceMaxAge);
+    _setMaxGasPrice(maxGasPrice);
   }
 
   /// @inheritdoc IGasCappedWorkflowsBase
@@ -56,10 +57,8 @@ abstract contract GasCappedWorkflowsBase is WorkflowsBase, IGasCappedWorkflowsBa
     if (GAS_PRICE_ORACLE == address(0)) return true;
     (, int256 gasPrice, , uint256 updatedAt, ) = AggregatorInterface(GAS_PRICE_ORACLE)
       .latestRoundData();
-    return
-      block.timestamp - updatedAt <= GAS_PRICE_MAX_AGE &&
-      gasPrice >= 0 &&
-      uint256(gasPrice) <= _maxGasPrice;
+    if (block.timestamp > updatedAt + GAS_PRICE_MAX_AGE) return true;
+    return gasPrice >= 0 && uint256(gasPrice) <= _maxGasPrice;
   }
 
   /// @inheritdoc IERC165
