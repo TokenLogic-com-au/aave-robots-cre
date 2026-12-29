@@ -133,7 +133,8 @@ interface IAutomationRouter is IReceiver {
   /// @param lastSlotTimestamp The slot timestamp of the last report executed, in seconds.
   error StaleReport(bytes32 routeId, uint40 slotTimestamp, uint40 lastSlotTimestamp);
 
-  /// @notice Thrown when the slot timestamp of the report is greater than the block timestamp.
+  /// @notice Thrown when the slot timestamp of the report is ahead of the block timestamp by more
+  /// than the max slot drift.
   /// @param routeId The id of the route.
   /// @param slotTimestamp The slot timestamp of the report, in seconds.
   error FutureReport(bytes32 routeId, uint40 slotTimestamp);
@@ -207,6 +208,12 @@ interface IAutomationRouter is IReceiver {
   /// @notice Returns the CRE forwarder.
   /// @return The address of the forwarder, the only caller `onReport` accepts.
   function forwarder() external view returns (address);
+
+  /// @notice Returns the maximum time the slot timestamp of a report can be ahead of the block
+  /// timestamp.
+  /// @dev A report is estimated on a block that can be older than its slot timestamp.
+  /// @return The max slot drift, in seconds.
+  function MAX_SLOT_DRIFT() external view returns (uint256);
 
   /// @notice Returns the CRE chain selector of the chain the router is deployed on.
   /// @return The chain selector.

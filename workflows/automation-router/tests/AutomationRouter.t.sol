@@ -26,6 +26,7 @@ contract AutomationRouterTest is Test {
   // The route is set one second before the slot, so the slot is the first one it accepts.
   uint40 internal constant ROUTE_SET_AT = SLOT - 1;
   uint40 internal constant MAX_REPORT_AGE = 1 hours;
+  uint40 internal constant MAX_SLOT_DRIFT = 5 minutes;
   bytes internal constant PAYLOAD = hex'c0ffee';
 
   AutomationRouter internal router;
@@ -58,6 +59,7 @@ contract AutomationRouterTest is Test {
     assertEq(router.guardian(), guardian, 'guardian');
     assertEq(router.forwarder(), forwarder, 'forwarder');
     assertEq(router.CHAIN_SELECTOR(), CHAIN_SELECTOR, 'chain selector');
+    assertEq(router.MAX_SLOT_DRIFT(), MAX_SLOT_DRIFT, 'max slot drift');
     assertFalse(router.isPaused(), 'paused');
   }
 
@@ -173,10 +175,28 @@ contract AutomationRouterTest is Test {
   }
 
   function test_onReport_revertsWith_FutureReport() public {
+    uint40 slot = SLOT + MAX_SLOT_DRIFT + 1;
     vm.expectRevert(
-      abi.encodeWithSelector(IAutomationRouter.FutureReport.selector, ROUTE_ID, SLOT + 1)
+      abi.encodeWithSelector(IAutomationRouter.FutureReport.selector, ROUTE_ID, slot)
     );
-    _onReport(_report(ROUTE_ID, CHAIN_SELECTOR, SLOT + 1));
+    _onReport(_report(ROUTE_ID, CHAIN_SELECTOR, slot));
+  }
+
+  function test_onReport_atMaxSlotDrift() public {
+    uint40 slot = SLOT + MAX_SLOT_DRIFT;
+    _onReport(_report(ROUTE_ID, CHAIN_SELECTOR, slot));
+
+    assertEq(executor.calls(), 1, 'calls');
+    assertEq(router.getRoute(ROUTE_ID).lastSlotTimestamp, slot, 'last slot');
+  }
+
+  function test_fuzz_onReport_withinMaxSlotDrift(uint256 drift) public {
+    drift = bound(drift, 1, MAX_SLOT_DRIFT);
+    uint40 slot = SLOT + uint40(drift);
+    _onReport(_report(ROUTE_ID, CHAIN_SELECTOR, slot));
+
+    assertEq(executor.calls(), 1, 'calls');
+    assertEq(router.getRoute(ROUTE_ID).lastSlotTimestamp, slot, 'last slot');
   }
 
   function test_onReport_acceptsAReportAtItsMaxAge() public {

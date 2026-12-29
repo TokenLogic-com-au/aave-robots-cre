@@ -28,6 +28,9 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
   uint256 internal constant WORKFLOW_OWNER_END = 62;
 
   /// @inheritdoc IAutomationRouter
+  uint256 public constant override MAX_SLOT_DRIFT = 5 minutes;
+
+  /// @inheritdoc IAutomationRouter
   uint64 public immutable override CHAIN_SELECTOR;
 
   address internal _forwarder;
@@ -74,10 +77,13 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
       StaleReport(routeId, slotTimestamp, route.lastSlotTimestamp)
     );
 
-    require(slotTimestamp <= block.timestamp, FutureReport(routeId, slotTimestamp));
+    require(
+      slotTimestamp <= block.timestamp + MAX_SLOT_DRIFT,
+      FutureReport(routeId, slotTimestamp)
+    );
 
     require(
-      block.timestamp - slotTimestamp <= route.maxReportAge,
+      block.timestamp <= uint256(slotTimestamp) + route.maxReportAge,
       ExpiredReport(routeId, slotTimestamp, route.maxReportAge)
     );
 

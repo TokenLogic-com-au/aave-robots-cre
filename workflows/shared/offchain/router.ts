@@ -23,15 +23,10 @@ export function routeIdOf(jobName: string): Hex {
   return keccak256(toHex(jobName));
 }
 
-/// Seconds a slot is set back from its scheduled time. The router rejects a slot later than
-/// `block.timestamp`, and the gas estimate can run on a block mined before the tick.
-export const SLOT_DELAY_SECONDS = 60n;
-
-/// Cron slot of a trigger, in seconds, which the router uses to reject replays: the scheduled
-/// time of the tick, set back by `SLOT_DELAY_SECONDS`. `undefined` if the trigger carries none.
+/// Cron slot of a trigger, in seconds, which the router uses to reject replays. `undefined` if
+/// the trigger carries none.
 export function cronSlot(payload?: CronPayload): bigint | undefined {
-  const scheduled = payload?.scheduledExecutionTime?.seconds;
-  return scheduled === undefined ? undefined : scheduled - SLOT_DELAY_SECONDS;
+  return payload?.scheduledExecutionTime?.seconds;
 }
 
 export function encodeRouterReport({

@@ -14,13 +14,7 @@ import {
 
 import {IAutomationRouterABI} from '../abi/IAutomationRouter';
 import {IExecutorBaseABI} from '../abi/IExecutorBase';
-import {
-  cronSlot,
-  encodeRouterReport,
-  routeIdOf,
-  SLOT_DELAY_SECONDS,
-  submitRoutedReport,
-} from '../router';
+import {cronSlot, encodeRouterReport, routeIdOf, submitRoutedReport} from '../router';
 import {
   chainSelectorOf,
   mockWrite,
@@ -64,10 +58,8 @@ describe('routeIdOf', () => {
 });
 
 describe('cronSlot', () => {
-  test('returns the scheduled execution time in seconds, set back by the delay', () => {
-    expect(cronSlot({scheduledExecutionTime: {seconds: SLOT, nanos: 0}} as never)).toBe(
-      SLOT - SLOT_DELAY_SECONDS,
-    );
+  test('returns the scheduled execution time in seconds', () => {
+    expect(cronSlot({scheduledExecutionTime: {seconds: SLOT, nanos: 0}} as never)).toBe(SLOT);
   });
 
   test('returns undefined without a payload or a scheduled time', () => {

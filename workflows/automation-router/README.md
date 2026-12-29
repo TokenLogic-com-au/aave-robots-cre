@@ -51,7 +51,7 @@ A report is `abi.encode(bytes32 routeId, uint64 chainSelector, uint40 slotTimest
 | 4   | The route exists and is not paused                              | `UnknownRoute`, `RouteIsPaused` |
 | 5   | The workflow id, name and owner in the metadata match the route | `InvalidWorkflow`               |
 | 6   | The slot is newer than the last one executed on the route       | `StaleReport`                   |
-| 7   | The slot is not later than the block timestamp                  | `FutureReport`                  |
+| 7   | The slot is at most 5 minutes ahead of the block timestamp      | `FutureReport`                  |
 | 8   | The slot is not older than the route's max report age           | `ExpiredReport`                 |
 
 The router then records the slot, calls `execute(payload)` on the route's executor and emits `ReportExecuted`.
@@ -60,8 +60,9 @@ Production metadata is 64 bytes: workflow id (32), workflow name (10), workflow 
 
 ### Slot timestamps
 
-The slot timestamp is the time a cron tick was scheduled for, set back by 60 seconds (`SLOT_DELAY_SECONDS` in `router.ts`) so that it is never later than the block the report is estimated or executed in. It does not depend on a node's clock, so every node of the DON signs the same value.
+The slot timestamp is the time a cron tick was scheduled for. It does not depend on a node's clock, so every node of the DON signs the same value.
 
+- A slot can be up to 5 minutes ahead of the block timestamp (`MAX_SLOT_DRIFT`). A report is estimated on the latest block, which can be older than the tick, so a strict check would reject reports sent right at the tick. The bound still stops a report from moving the last slot of a route far into the future.
 - A route executes at most one report per tick.
 - A delivery that reverts does not record its slot. The same report can be delivered again, by anyone, until a newer one is executed or the max report age passes. Executors must therefore validate the request at execution time and tolerate a late delivery.
 - Once a newer slot is executed, an older report can no longer be executed.
