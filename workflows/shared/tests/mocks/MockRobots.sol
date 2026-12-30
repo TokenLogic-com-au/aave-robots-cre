@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {WorkflowsBase} from 'aave-cre/WorkflowsBase.sol';
 import {GasCappedWorkflowsBase} from 'aave-cre/GasCappedWorkflowsBase.sol';
-import {IdDenylist} from 'aave-cre/IdDenylist.sol';
+import {IdPausable} from 'aave-cre/IdPausable.sol';
 
 contract MockRobot is WorkflowsBase {
   event Reported(bytes metadata, bytes report);
@@ -28,9 +28,10 @@ contract MockGasCappedRobot is GasCappedWorkflowsBase {
   constructor(
     address oracle_,
     uint256 maxGasPrice_,
+    uint256 maxAge_,
     address owner_,
     address guardian_
-  ) WorkflowsBase(owner_, guardian_) GasCappedWorkflowsBase(oracle_, maxGasPrice_) {}
+  ) WorkflowsBase(owner_, guardian_) GasCappedWorkflowsBase(oracle_, maxGasPrice_, maxAge_) {}
 
   function _onReport(bytes calldata, bytes calldata report) internal override {
     emit Reported(report);
@@ -41,22 +42,23 @@ contract MockGasCappedRobot is GasCappedWorkflowsBase {
   }
 }
 
-/// @dev Governance robot shape: gas capped, with per-id exclusion. Reports the ids in
-/// `checkData` that are not disabled and executes the ones in `report` that are not.
-contract MockIdDenylistRobot is GasCappedWorkflowsBase, IdDenylist {
+/// @dev Governance robot shape: gas capped, with per-id pause. Reports the ids in `checkData`
+/// that are not paused and executes the ones in `report` that are not.
+contract MockIdPausableRobot is GasCappedWorkflowsBase, IdPausable {
   event Executed(uint256 id);
 
   constructor(
     address oracle_,
     uint256 maxGasPrice_,
+    uint256 maxAge_,
     address owner_,
     address guardian_
-  ) WorkflowsBase(owner_, guardian_) GasCappedWorkflowsBase(oracle_, maxGasPrice_) {}
+  ) WorkflowsBase(owner_, guardian_) GasCappedWorkflowsBase(oracle_, maxGasPrice_, maxAge_) {}
 
   function _onReport(bytes calldata, bytes calldata report) internal override {
     uint256[] memory ids = abi.decode(report, (uint256[]));
     for (uint256 i = 0; i < ids.length; i++) {
-      if (!isIdDisabled(ids[i])) emit Executed(ids[i]);
+      if (!isIdPaused(ids[i])) emit Executed(ids[i]);
     }
   }
 
@@ -67,10 +69,10 @@ contract MockIdDenylistRobot is GasCappedWorkflowsBase, IdDenylist {
     uint256[] memory buffer = new uint256[](ids.length);
     uint256 count = 0;
     for (uint256 i = 0; i < ids.length; i++) {
-      if (!isIdDisabled(ids[i])) buffer[count++] = ids[i];
+      if (!isIdPaused(ids[i])) buffer[count++] = ids[i];
     }
-    uint256[] memory enabled = new uint256[](count);
-    for (uint256 i = 0; i < count; i++) enabled[i] = buffer[i];
-    return (count > 0, abi.encode(enabled));
+    uint256[] memory active = new uint256[](count);
+    for (uint256 i = 0; i < count; i++) active[i] = buffer[i];
+    return (count > 0, abi.encode(active));
   }
 }

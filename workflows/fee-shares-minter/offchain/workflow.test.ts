@@ -3,6 +3,7 @@ import {EvmMock, newTestRuntime, test} from '@chainlink/cre-sdk/test';
 import {encodeAbiParameters, encodeEventTopics, parseAbiParameters, type Hex} from 'viem';
 
 import {IHubABI} from '../../shared/offchain/abi/IHub';
+import {MAX_WRITE_GAS} from '../../shared/offchain/constants';
 import {
   chainSelectorOf,
   dispatchCallContract,
@@ -10,6 +11,7 @@ import {
   mockReceipt,
   mockWrite,
   TEST_TX_HASH as TX_HASH,
+  robotErrorOf,
   type HubAssetPair,
 } from '../../shared/offchain/testing/mocks';
 import {AaveV4Ethereum, hubsFor} from '../../shared/offchain/addresses';
@@ -64,7 +66,7 @@ describe('fee-shares-minter workflow', () => {
     expect(handle(runtime as never)).toBe('evaluated 3 assets, minted 0, skipped 3');
   });
 
-  test('skips submission when checkUpkeep reverts', () => {
+  test('throws CHECK_UPKEEP_FAILED when checkUpkeep reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     let firstCall = true;
     evmMock.callContract = (req: never) => {
@@ -77,25 +79,42 @@ describe('fee-shares-minter workflow', () => {
       throw new Error('checkUpkeep reverted');
     };
 
-    const runtime = makeRuntime();
-    expect(handle(runtime as never)).toBe('evaluated 2 assets, minted 0, skipped 2');
-    expect(
-      runtime.getLogs().find((l) => l.includes('checkUpkeep reverted — skipping')),
-    ).toBeDefined();
+    const error = robotErrorOf(() => handle(makeRuntime() as never));
+    expect(error.code).toBe('CHECK_UPKEEP_FAILED');
+    expect(error.message).toStartWith(`[${CHAIN_NAME}:${HUB}] CHECK_UPKEEP_FAILED`);
   });
 
-  test('counts submission-skipped when estimateGas reverts', () => {
+  test('throws ESTIMATE_REVERTED when the onReport estimate reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     evmMock.callContract = dispatchCallContract({
       getAssetCount: () => 2n,
       checkUpkeep: (pairs) => ({upkeepNeeded: true, mintable: pairs}),
     });
+    const {writes} = mockWrite(evmMock);
     evmMock.estimateGas = () => {
       throw new Error('reverted');
     };
 
-    const runtime = makeRuntime();
-    expect(handle(runtime as never)).toBe('evaluated 2 assets, minted 0, skipped 2');
+    expect(robotErrorOf(() => handle(makeRuntime() as never)).code).toBe('ESTIMATE_REVERTED');
+    expect(writes).toEqual([]);
+  });
+
+  test('throws for an unknown network', () => {
+    const unknown = createTargetHandler({...NETWORK, chainName: 'not-a-chain'}, TARGET);
+    expect(() => unknown(makeRuntime() as never)).toThrow('network not-a-chain not found');
+  });
+
+  test('writes up to the Ethereum quota', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    evmMock.callContract = dispatchCallContract({
+      getAssetCount: () => 1n,
+      checkUpkeep: (pairs) => ({upkeepNeeded: true, mintable: pairs}),
+    });
+    const {writes} = mockWrite(evmMock, {gas: MAX_WRITE_GAS});
+    evmMock.getTransactionReceipt = () => ({receipt: mockReceipt({txHash: TX_HASH})});
+
+    handle(makeRuntime() as never);
+    expect(writes).toHaveLength(1);
   });
 
   test('submits one batched tx and parses MintFeeShares for every mintable asset', () => {
@@ -159,12 +178,13 @@ describe('fee-shares-minter workflow', () => {
 });
 
 describe('addresses.hubsFor', () => {
-  test('returns the three Ethereum v4 hubs from the address book', () => {
+  test('returns the Ethereum v4 hubs from the address book', () => {
     const hubs = hubsFor('ethereum-mainnet');
     expect(hubs).toEqual([
       AaveV4Ethereum.HUBS.CORE_HUB,
       AaveV4Ethereum.HUBS.PLUS_HUB,
       AaveV4Ethereum.HUBS.PRIME_HUB,
+      AaveV4Ethereum.HUBS.GLOBAL_DOLLAR_HUB,
     ] as readonly Hex[]);
   });
 

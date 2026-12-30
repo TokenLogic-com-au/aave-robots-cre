@@ -12,13 +12,15 @@ import {AutomationRouter} from '../src/AutomationRouter.sol';
 // make deploy-automation-router env=Mainnet [dry=1]
 contract DeployAutomationRouter is Script {
   /// @dev Chainlink KeystoneForwarder on Ethereum.
+  /// https://etherscan.io/address/0x0b93082D9b3C7C97fAcd250082899BAcf3af3885
   address public constant ETHEREUM_FORWARDER = 0x0b93082D9b3C7C97fAcd250082899BAcf3af3885;
 
   /// @dev CRE chain selector of Ethereum.
+  /// https://github.com/smartcontractkit/chain-selectors/blob/main/selectors.yml
   uint64 public constant ETHEREUM_CHAIN_SELECTOR = 5009297550715157269;
 
   function run() external returns (address) {
-    require(block.chainid == ChainIds.MAINNET, 'unsupported chain');
+    require(block.chainid == ChainIds.MAINNET, GovernanceOwners.UnsupportedChain(block.chainid));
     (address owner, address guardian) = GovernanceOwners.get(block.chainid);
 
     vm.startBroadcast();

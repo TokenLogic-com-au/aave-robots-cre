@@ -1,15 +1,10 @@
 import type {CronPayload, Runtime} from '@chainlink/cre-sdk';
-import {encodeAbiParameters, keccak256, parseAbi, parseAbiParameters, toHex, type Hex} from 'viem';
+import {encodeAbiParameters, keccak256, parseAbiParameters, toHex, type Hex} from 'viem';
 
+import {IAutomationRouterABI} from './abi/IAutomationRouter';
+import {IExecutorBaseABI} from './abi/IExecutorBase';
 import {submitReport, type EvmClient, type SubmitOptions} from './checkUpkeep';
 import {read} from './evm';
-
-// What a routed job reads from its executor (`IExecutorBase`) and router (`IAutomationRouter`).
-const EXECUTOR_ABI = parseAbi(['function ROUTER() view returns (address)']);
-const ROUTER_ABI = parseAbi([
-  'function forwarder() view returns (address)',
-  'function CHAIN_SELECTOR() view returns (uint64)',
-]);
 
 // The `AutomationRouter` report: route, chain selector, cron slot and the executor's payload.
 const ROUTER_REPORT = parseAbiParameters(
@@ -51,26 +46,27 @@ export function encodeRouterReport({
 /// Sends `payload` to `executor` through its router: reads the router from the executor and the
 /// forwarder and chain selector from the router, then signs and writes the router report with
 /// `submitReport`, estimating as the forwarder. A route that doesn't expect this workflow fails
-/// the estimate, so nothing is written. Returns the tx hash, or `null` if skipped or failed.
+/// the estimate, so nothing is written. Returns the tx hash; throws if nothing was written or the
+/// tx failed.
 export function submitRoutedReport<TConfig>(
   runtime: Runtime<TConfig>,
   evmClient: EvmClient,
   {executor, ...route}: Omit<RouterReport, 'chainSelector'> & {executor: Hex},
   label: string,
   {gasLimit}: Pick<SubmitOptions, 'gasLimit'> = {},
-): string | null {
+): string {
   const router = read(runtime, evmClient, {
-    abi: EXECUTOR_ABI,
+    abi: IExecutorBaseABI,
     address: executor,
     functionName: 'ROUTER',
   });
   const forwarder = read(runtime, evmClient, {
-    abi: ROUTER_ABI,
+    abi: IAutomationRouterABI,
     address: router,
     functionName: 'forwarder',
   });
   const chainSelector = read(runtime, evmClient, {
-    abi: ROUTER_ABI,
+    abi: IAutomationRouterABI,
     address: router,
     functionName: 'CHAIN_SELECTOR',
   });

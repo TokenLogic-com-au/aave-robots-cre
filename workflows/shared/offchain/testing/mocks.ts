@@ -13,6 +13,7 @@ import {
 import {IAaveCREReceiverABI} from '../abi/IAaveCREReceiver';
 import type {EvmClient} from '../checkUpkeep';
 import {getEvmClient} from '../network';
+import {RobotError} from '../errors';
 
 const EMPTY_HASH = new Uint8Array(32);
 const EMPTY_ADDR = new Uint8Array(20);
@@ -38,6 +39,17 @@ export const TEST_TX_HASH: Hex = `0xab${'cd'.repeat(31)}`;
 /// Metadata of a report signed by the test runtime, as the forwarder passes it to `onReport`:
 /// the runtime fills report header byte i with i, and the metadata is bytes 45-108.
 export const TEST_REPORT_METADATA = bytesToHex(Uint8Array.from({length: 64}, (_, i) => 45 + i));
+
+/// The `RobotError` `fn` throws; rethrows anything else.
+export function robotErrorOf(fn: () => unknown): RobotError {
+  try {
+    fn();
+  } catch (e) {
+    if (e instanceof RobotError) return e;
+    throw e;
+  }
+  throw new Error('expected a RobotError, nothing was thrown');
+}
 
 export type CallContractInput = {call: {data: Uint8Array; to: Uint8Array}};
 

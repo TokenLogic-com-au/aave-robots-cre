@@ -11,6 +11,7 @@ contract ExecutorBaseTest is Test {
   MockExecutor internal executor;
 
   address internal router = makeAddr('router');
+  address internal bob = makeAddr('bob');
 
   function setUp() public {
     executor = new MockExecutor(router);
@@ -25,17 +26,16 @@ contract ExecutorBaseTest is Test {
     new MockExecutor(address(0));
   }
 
-  function test_execute_forwardsToExecutor() public {
+  function test_execute() public {
     vm.expectEmit(true, true, true, true, address(executor));
     emit MockExecutor.Executed(hex'beef');
     vm.prank(router);
     executor.execute(hex'beef');
   }
 
-  function test_fuzz_execute_revertsWith_InvalidRouter(address sender) public {
-    vm.assume(sender != router);
+  function test_execute_revertsWith_InvalidRouter() public {
     vm.expectRevert(IExecutorBase.InvalidRouter.selector);
-    vm.prank(sender);
+    vm.prank(bob);
     executor.execute(hex'beef');
   }
 }

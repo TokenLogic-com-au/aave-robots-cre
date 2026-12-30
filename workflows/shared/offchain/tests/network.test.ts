@@ -43,10 +43,9 @@ describe('maxWriteGas', () => {
 });
 
 describe('deployedNetworks', () => {
-  test('keeps networks with a chain name and a receiver', () => {
+  test('keeps networks with a receiver', () => {
     const undeployed = {...MAINNET, chainName: 'polygon-mainnet', receiver: ''};
-    const unnamed = {...MAINNET, chainName: ''};
-    expect(deployedNetworks([MAINNET, undeployed, unnamed])).toEqual([MAINNET]);
+    expect(deployedNetworks([MAINNET, undeployed])).toEqual([MAINNET]);
   });
 });
 
@@ -63,27 +62,25 @@ describe('createNetworkHandler', () => {
     expect(payload).toBe('payload');
   });
 
-  test('returns "Network not found" and logs for an unknown network', () => {
+  test('throws for an unknown network without running', () => {
     let ran = false;
     const handle = createNetworkHandler(UNKNOWN, 'label', () => {
       ran = true;
       return 'done';
     });
 
-    const runtime = newTestRuntime();
-    expect(handle(runtime, undefined)).toBe('Network not found');
+    expect(() => handle(newTestRuntime(), undefined)).toThrow(
+      '[label] network not-a-chain not found',
+    );
     expect(ran).toBe(false);
-    expect(runtime.getLogs().some((l) => l.includes('[label] network not found'))).toBe(true);
   });
 
-  test('returns "Processing failed" and logs when the run throws', () => {
+  test('lets an error thrown by the run propagate', () => {
     const handle = createNetworkHandler(MAINNET, 'label', () => {
       throw new Error('boom');
     });
 
-    const runtime = newTestRuntime();
-    expect(handle(runtime, undefined)).toBe('Processing failed');
-    expect(runtime.getLogs().some((l) => l.includes('[label] failed: Error: boom'))).toBe(true);
+    expect(() => handle(newTestRuntime(), undefined)).toThrow('boom');
   });
 });
 

@@ -26,12 +26,12 @@ A permissionless function is not necessarily safe to automate on path 1. If the 
 
 Every privileged job has the same four components, and each one trusts only the one before it.
 
-| Component    | What it is                                          | Responsibility                                         | What it holds                          |
-| ------------ | --------------------------------------------------- | ------------------------------------------------------ | -------------------------------------- |
-| CRE workflow | Off-chain code run on a schedule by Chainlink's DON | Reads the chain, computes the request, signs a report  | Nothing: no key, no funds, no role     |
-| Router       | This contract                                       | Verifies the report comes from the expected workflow   | Nothing                                |
-| Executor     | One small contract per job                          | Validates the request for its job, then makes the call | Exactly one permission on one contract |
-| Steward      | The DAO contract that moves funds                   | Enforces the hard limits: cap, cooldown, destination   | The bounded power itself               |
+| Component    | What it is                                          | Responsibility                                         | What it holds                                                             |
+| ------------ | --------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------- |
+| CRE workflow | Off-chain code run on a schedule by Chainlink's DON | Reads the chain, computes the request, signs a report  | Nothing: no key, no funds, no role                                        |
+| Router       | This contract                                       | Verifies the report comes from the expected workflow   | No funds and no roles: only the routes and the last slot executed on each |
+| Executor     | One small contract per job                          | Validates the request for its job, then makes the call | Exactly one permission on one contract                                    |
+| Steward      | The DAO contract that moves funds                   | Enforces the hard limits: cap, cooldown, destination   | The bounded power itself                                                  |
 
 This separation has three consequences:
 
@@ -51,7 +51,7 @@ A report is `abi.encode(bytes32 routeId, uint64 chainSelector, uint40 slotTimest
 | 4   | The route exists and is not paused                              | `UnknownRoute`, `RouteIsPaused` |
 | 5   | The workflow id, name and owner in the metadata match the route | `InvalidWorkflow`               |
 | 6   | The slot is newer than the last one executed on the route       | `StaleReport`                   |
-| 7   | The slot is not later than the block timestamp                  | `FutureReport`                  |
+| 7   | The slot is at most 5 minutes ahead of the block timestamp      | `FutureReport`                  |
 | 8   | The slot is not older than the route's max report age           | `ExpiredReport`                 |
 
 The router then records the slot, calls `execute(payload)` on the route's executor and emits `ReportExecuted`.
@@ -62,9 +62,12 @@ Production metadata is 64 bytes: workflow id (32), workflow name (10), workflow 
 
 The slot timestamp is the time a cron tick was scheduled for. It does not depend on a node's clock, so every node of the DON signs the same value.
 
+- A slot can be up to 5 minutes ahead of the block timestamp (`MAX_SLOT_DRIFT`). A report is estimated on the latest block, which can be older than the tick, so a strict check would reject reports sent right at the tick. The bound still stops a report from moving the last slot of a route far into the future.
 - A route executes at most one report per tick.
 - A delivery that reverts does not record its slot. The same report can be delivered again, by anyone, until a newer one is executed or the max report age passes. Executors must therefore validate the request at execution time and tolerate a late delivery.
 - Once a newer slot is executed, an older report can no longer be executed.
+
+`onReport` is also `nonReentrant`: an executor cannot deliver another report from inside its `execute`.
 
 ## Routes
 
@@ -90,6 +93,7 @@ Routes are set and removed, not updated: changing a route means removing it and 
 | `setForwarder`                                  | Owner             |
 | `pauseRoute`, `pause` (one route or all routes) | Owner or guardian |
 | `unpauseRoute`, `unpause`                       | Owner             |
+| `updateGuardian`                                | Owner or guardian |
 
 Pausing is available to the guardian so that a job can be stopped quickly. Resuming is reserved to the owner. Pausing is easy, unpausing is hard (in case of compromise).
 
