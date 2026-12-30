@@ -22,8 +22,9 @@ export const STATUS = [
   'READY',
   'PAUSED',
   'NO_GAP',
+  'FUNDING_DISABLED',
   'FUNDING_DELAY',
-  'ABOVE_MAX_FUNDING',
+  'NOT_DUE',
   'INSUFFICIENT_FUNDS',
 ] as const;
 const FUNDING_TYPE = ['GHO', 'A_TOKEN', 'VAULT'] as const;
@@ -63,7 +64,8 @@ export function runForNetwork(
   runtime.log(
     `[${label}] block=${blockNumber} status=${status}` +
       ` | owed=${gho(topUp.totalAssets)} held=${gho(topUp.ghoBalance)}` +
-      ` | rate=${topUp.targetRate}bps buffer=${gho(topUp.buffer)} topUp=${gho(topUp.amount)}` +
+      ` | rate=${topUp.targetRate}bps buffer=${gho(topUp.buffer)}` +
+      ` | gap=${gho(topUp.gap)} topUp=${gho(topUp.amount)}` +
       ` | maxFunding=${gho(topUp.maxFundingAmount)} lastFunding=${time(topUp.lastFundingTimestamp)}`,
   );
   if (status !== 'READY') return `No top-up: ${status}`;

@@ -3,9 +3,11 @@ pragma solidity ^0.8.0;
 
 import {Test} from 'forge-std/Test.sol';
 
+import {IAccessControl} from 'openzeppelin-contracts/contracts/access/IAccessControl.sol';
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {AaveV3Ethereum} from 'aave-address-book/AaveV3Ethereum.sol';
 import {GhoEthereum} from 'aave-address-book/GhoEthereum.sol';
+import {GovernanceV3Ethereum} from 'aave-address-book/GovernanceV3Ethereum.sol';
 
 import {AutomationRouter} from '../../automation-router/src/AutomationRouter.sol';
 import {DeployAutomationRouter} from '../../automation-router/scripts/DeployAutomationRouter.s.sol';
@@ -14,12 +16,10 @@ import {SGhoTopUpExecutor} from '../src/SGhoTopUpExecutor.sol';
 import {ISGhoTopUpExecutor} from '../src/ISGhoTopUpExecutor.sol';
 import {IsGho, IsGhoSteward} from '../src/IsGhoSteward.sol';
 import {DeploySGhoTopUpExecutor} from '../scripts/DeploySGhoTopUpExecutor.s.sol';
-import {MockSGhoSteward} from './helpers/SGhoMocks.sol';
 
-/// @dev Live sGHO, GHO and Collector. The steward with funding is not deployed yet, so it is mocked.
+/// @dev Live sGHO, GHO, Collector and steward; the executor is only granted its role.
 contract SGhoTopUpExecutorFork is Test {
-  uint256 internal constant FORK_BLOCK = 26640297;
-  uint256 internal constant MAX_FUNDING = 1_000_000e18;
+  uint256 internal constant FORK_BLOCK = 26743700;
   uint40 internal constant MAX_REPORT_AGE = 1 hours;
 
   bytes32 internal constant ROUTE_ID = keccak256('sgho-top-up');
@@ -34,7 +34,7 @@ contract SGhoTopUpExecutorFork is Test {
   address internal constant COLLECTOR = address(AaveV3Ethereum.COLLECTOR);
 
   DeploySGhoTopUpExecutor internal script;
-  MockSGhoSteward internal steward;
+  IsGhoSteward internal steward;
   AutomationRouter internal router;
   SGhoTopUpExecutor internal executor;
   address internal forwarder;
@@ -51,7 +51,7 @@ contract SGhoTopUpExecutorFork is Test {
       address(this),
       address(this)
     );
-    steward = new MockSGhoSteward(COLLECTOR, SGHO, GHO, MAX_FUNDING);
+    steward = IsGhoSteward(script.STEWARD());
     executor = new SGhoTopUpExecutor(
       address(router),
       address(steward),
@@ -67,21 +67,26 @@ contract SGhoTopUpExecutorFork is Test {
       address(executor),
       MAX_REPORT_AGE
     );
+    bytes32 fundingRole = steward.FUNDING_MANAGER_ROLE();
+    vm.prank(GovernanceV3Ethereum.EXECUTOR_LVL_1);
+    IAccessControl(address(steward)).grantRole(fundingRole, address(executor));
+
     // A route only accepts slots after the block it was set in.
     vm.warp(block.timestamp + 1);
   }
 
-  function test_deployScript_revertsUntilTheStewardCanFund() public {
-    vm.expectRevert(
-      abi.encodeWithSelector(
-        DeploySGhoTopUpExecutor.StewardCannotFund.selector,
-        GhoEthereum.SGHO_STEWARD
-      )
-    );
+  function test_deployScript_revertsWith_RouterNotDeployed() public {
+    vm.expectRevert(DeploySGhoTopUpExecutor.RouterNotDeployed.selector);
     script.run();
   }
 
-  function test_getTopUp_matchesTheSpecFormula() public view {
+  function test_deployScript_steward_fundsTheLiveSGho() public view {
+    assertEq(executor.SGHO(), SGHO, 'sGHO');
+    assertEq(executor.GHO(), GHO, 'GHO');
+    assertEq(executor.COLLECTOR(), COLLECTOR, 'collector');
+  }
+
+  function test_getTopUp_matchesTheFormula() public view {
     uint256 owed = IsGho(SGHO).totalAssets();
     uint256 held = IERC20(GHO).balanceOf(SGHO);
     uint256 buffer = (owed * IsGho(SGHO).targetRate() * script.BUFFER_DAYS()) / (10_000 * 365);
@@ -90,7 +95,8 @@ contract SGhoTopUpExecutorFork is Test {
     assertEq(topUp.totalAssets, owed, 'owed');
     assertEq(topUp.ghoBalance, held, 'held');
     assertEq(topUp.buffer, buffer, 'buffer');
-    assertEq(topUp.amount, owed + buffer - held, 'amount');
+    assertEq(topUp.gap, owed + buffer - held, 'gap');
+    assertEq(topUp.amount, topUp.gap, 'amount');
     assertEq(uint8(topUp.status), uint8(ISGhoTopUpExecutor.Status.READY), 'status');
   }
 
@@ -109,32 +115,75 @@ contract SGhoTopUpExecutorFork is Test {
     assertEq(topUp.fundingAddress, GHO, 'source');
   }
 
-  function test_router_fundsTheCheckUpkeepRequest() public {
+  function test_router_fundsSGhoFromTheCollector() public {
     uint256 amount = executor.getTopUp().amount;
-    vm.expectCall(
-      address(steward),
-      abi.encodeCall(IsGhoSteward.fundSGhoFromAToken, (script.FUNDING_A_TOKEN(), amount)),
-      1
-    );
+    uint256 held = IERC20(GHO).balanceOf(SGHO);
+    uint256 collectorATokens = IERC20(script.FUNDING_A_TOKEN()).balanceOf(COLLECTOR);
+
     _deliver();
+
+    assertEq(IERC20(GHO).balanceOf(SGHO), held + amount, 'sGHO balance');
+    assertApproxEqAbs(
+      IERC20(script.FUNDING_A_TOKEN()).balanceOf(COLLECTOR),
+      collectorATokens - amount,
+      2,
+      'collector aTokens'
+    );
+    _assertStatus(ISGhoTopUpExecutor.Status.NO_GAP);
   }
 
-  /// After a top-up sGHO holds what it owes plus the buffer; a day later the gap is about one day
-  /// of yield.
-  function test_topUp_closesTheGap_andADayLaterReopensByADayOfYield() public {
-    uint256 amount = executor.getTopUp().amount;
+  /// Four days of yield are close to the steward's maximum, so the amount may be capped.
+  function test_topUp_isDueAgainAfterTheFundingInterval() public {
     _deliver();
-    deal(GHO, SGHO, IERC20(GHO).balanceOf(SGHO) + amount);
-
-    ISGhoTopUpExecutor.TopUp memory topUp = executor.getTopUp();
-    assertEq(topUp.amount, 0, 'gap left after the top-up');
-    assertEq(uint8(topUp.status), uint8(ISGhoTopUpExecutor.Status.NO_GAP), 'status');
 
     vm.warp(block.timestamp + 1 days);
-    topUp = executor.getTopUp();
+    _assertStatus(ISGhoTopUpExecutor.Status.NOT_DUE);
+    vm.warp(block.timestamp + 3 days - 1);
+    _assertStatus(ISGhoTopUpExecutor.Status.NOT_DUE);
+    vm.warp(block.timestamp + 1);
+    _assertStatus(ISGhoTopUpExecutor.Status.READY);
+
+    ISGhoTopUpExecutor.TopUp memory topUp = executor.getTopUp();
     uint256 dayOfYield = (topUp.totalAssets * topUp.targetRate) / (10_000 * 365);
-    assertApproxEqRel(topUp.amount, dayOfYield, 0.01e18, 'gap after a day');
-    assertEq(uint8(topUp.status), uint8(ISGhoTopUpExecutor.Status.READY), 'status after a day');
+    assertApproxEqRel(topUp.gap, 4 * dayOfYield, 0.01e18, 'gap after four days');
+
+    _deliver();
+    assertEq(
+      IERC20(GHO).balanceOf(SGHO),
+      topUp.ghoBalance + topUp.amount,
+      'sGHO balance after the second top-up'
+    );
+  }
+
+  /// Below two days of yield the gap is over five days, above the steward's maximum.
+  function test_topUp_isEarlyAndCapped_whenBelowTheMinBuffer() public {
+    _deliver();
+    vm.warp(block.timestamp + 1 days);
+    _assertStatus(ISGhoTopUpExecutor.Status.NOT_DUE);
+
+    deal(GHO, SGHO, IsGho(SGHO).totalAssets());
+    ISGhoTopUpExecutor.TopUp memory topUp = executor.getTopUp();
+    assertEq(uint8(topUp.status), uint8(ISGhoTopUpExecutor.Status.READY), 'status');
+    assertGt(topUp.gap, topUp.maxFundingAmount, 'gap within the maximum');
+    assertEq(topUp.amount, steward.getMaxFundingAmount(), 'amount');
+
+    _deliver();
+    assertEq(IERC20(GHO).balanceOf(SGHO), topUp.ghoBalance + topUp.amount, 'sGHO balance');
+  }
+
+  /// Six-hourly runs at the live size and rate never leave sGHO short of what it owes.
+  function test_topUp_keepsSGhoCovered_overAMonth() public {
+    uint256 fundings;
+    for (uint256 i = 0; i < 30 * 4; i++) {
+      if (executor.getTopUp().status == ISGhoTopUpExecutor.Status.READY) {
+        _deliver();
+        fundings++;
+      }
+      vm.warp(block.timestamp + 6 hours);
+      assertGe(IERC20(GHO).balanceOf(SGHO), IsGho(SGHO).totalAssets(), 'sGHO short of GHO');
+    }
+    assertGe(fundings, 7, 'too few fundings');
+    assertLe(fundings, 9, 'too many fundings');
   }
 
   /// Forwards the `checkUpkeep` request the way the workflow signs it, with production metadata.
@@ -152,5 +201,9 @@ contract SGhoTopUpExecutorFork is Test {
       abi.encodePacked(WORKFLOW_ID, WORKFLOW_NAME, WORKFLOW_OWNER, bytes2(0x0001)),
       report
     );
+  }
+
+  function _assertStatus(ISGhoTopUpExecutor.Status expected) internal view {
+    assertEq(uint8(executor.getTopUp().status), uint8(expected), 'status');
   }
 }

@@ -56,6 +56,7 @@ const READY = {
   ghoBalance: parseUnits('198111910', 18),
   targetRate: 450,
   buffer: parseUnits('48908', 18),
+  gap: parseUnits('286936', 18),
   amount: parseUnits('286936', 18),
   maxFundingAmount: parseUnits('500000', 18),
   lastFundingTimestamp: 1_764_900_000n,
@@ -96,17 +97,17 @@ const run = (runtime = newTestRuntime()) => handle(runtime as never, PAYLOAD as 
 describe('sgho-top-up workflow', () => {
   test('logs the state and stops when the executor is not ready', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    const calls = mockChain(evmMock, {...READY, status: STATUS.indexOf('ABOVE_MAX_FUNDING')});
+    const calls = mockChain(evmMock, {...READY, status: STATUS.indexOf('NOT_DUE')});
     const {writes} = mockWrite(evmMock);
 
     const runtime = newTestRuntime();
-    expect(run(runtime)).toBe('No top-up: ABOVE_MAX_FUNDING');
+    expect(run(runtime)).toBe('No top-up: NOT_DUE');
     expect(calls.map((c) => c.functionName)).toEqual(['getTopUp']);
     expect(writes).toEqual([]);
-    const log = runtime.getLogs().find((l) => l.includes('status=ABOVE_MAX_FUNDING'));
+    const log = runtime.getLogs().find((l) => l.includes('status=NOT_DUE'));
     expect(log).toContain(`block=${FINALIZED_BLOCK}`);
     expect(log).toContain('owed=198349938 held=198111910');
-    expect(log).toContain('rate=450bps buffer=48908 topUp=286936');
+    expect(log).toContain('rate=450bps buffer=48908 | gap=286936 topUp=286936');
     expect(log).toContain('maxFunding=500000 lastFunding=2025-12-05T02:00:00.000Z');
   });
 
@@ -181,9 +182,9 @@ describe('sgho-top-up workflow', () => {
 });
 
 describe('config', () => {
-  test('runs hourly on Ethereum', () => {
+  test('runs every six hours on Ethereum', () => {
     const config = configSchema.parse(productionConfig);
-    expect(config.schedule).toBe('0 0 * * * *');
+    expect(config.schedule).toBe('0 0 */6 * * *');
     expect(config.evms.map((n) => n.chainName)).toEqual([CHAIN_NAME]);
   });
 

@@ -5,9 +5,9 @@ import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
 
 /// @title ISGhoTopUpExecutor
 /// @author TokenLogic
-/// @notice Executor of the `sgho-top-up` route. Keeps sGHO holding what it owes plus
-/// `BUFFER_DAYS` of yield, funding the gap from the Collector through the sGhoSteward, which it
-/// holds `FUNDING_MANAGER_ROLE` on.
+/// @notice Executor of the `sgho-top-up` route. Tops sGHO up to what it owes plus `BUFFER_DAYS`
+/// of yield, every `FUNDING_INTERVAL` or as soon as it holds less than `MIN_BUFFER_DAYS` of
+/// yield, from the Collector through the sGhoSteward, which it holds `FUNDING_MANAGER_ROLE` on.
 /// @dev The workflow reads `checkUpkeep` at a finalized block and has the router pass its
 /// payload, `abi.encode(FundingRequest)`, to `execute`.
 interface ISGhoTopUpExecutor is IExecutorBase {
@@ -23,8 +23,9 @@ interface ISGhoTopUpExecutor is IExecutorBase {
     READY,
     PAUSED,
     NO_GAP,
+    FUNDING_DISABLED,
     FUNDING_DELAY,
-    ABOVE_MAX_FUNDING,
+    NOT_DUE,
     INSUFFICIENT_FUNDS
   }
 
@@ -44,7 +45,8 @@ interface ISGhoTopUpExecutor is IExecutorBase {
   /// @param ghoBalance GHO sGHO holds.
   /// @param targetRate sGHO annual rate, in basis points.
   /// @param buffer `BUFFER_DAYS` of yield at `targetRate`.
-  /// @param amount `totalAssets + buffer - ghoBalance`, or zero.
+  /// @param gap `totalAssets + buffer - ghoBalance`, or zero.
+  /// @param amount GHO to fund now: `gap`, up to `maxFundingAmount`.
   /// @param maxFundingAmount The steward's maximum per funding.
   /// @param lastFundingTimestamp The steward's last funding, by anyone.
   /// @param fundingType The source picked for `amount`, when `READY`.
@@ -55,6 +57,7 @@ interface ISGhoTopUpExecutor is IExecutorBase {
     uint256 ghoBalance;
     uint16 targetRate;
     uint256 buffer;
+    uint256 gap;
     uint256 amount;
     uint256 maxFundingAmount;
     uint256 lastFundingTimestamp;
@@ -62,7 +65,8 @@ interface ISGhoTopUpExecutor is IExecutorBase {
     address fundingAddress;
   }
 
-  /// @notice Thrown when `bufferDays` is above `MAX_BUFFER_DAYS`.
+  /// @notice Thrown when `bufferDays` is not above `MIN_BUFFER_DAYS` or is above
+  /// `MAX_BUFFER_DAYS`.
   error InvalidBufferDays(uint256 bufferDays);
 
   /// @notice Thrown when the request's funding address is not the configured one for its type.
@@ -73,6 +77,9 @@ interface ISGhoTopUpExecutor is IExecutorBase {
 
   /// @notice Thrown when sGHO is no longer short of GHO at execution.
   error NoGap();
+
+  /// @notice Thrown when sGHO is not due a top-up at execution.
+  error NotDue();
 
   /// @notice The top-up sGHO needs now and the source that covers it.
   function getTopUp() external view returns (TopUp memory);
@@ -103,6 +110,12 @@ interface ISGhoTopUpExecutor is IExecutorBase {
 
   /// @notice The Collector vault tried after the aToken, or zero.
   function FUNDING_VAULT() external view returns (address);
+
+  /// @notice Days of yield below which sGHO is topped up without waiting for `FUNDING_INTERVAL`.
+  function MIN_BUFFER_DAYS() external view returns (uint256);
+
+  /// @notice Time after the steward's last funding, by anyone, at which sGHO is topped up again.
+  function FUNDING_INTERVAL() external view returns (uint256);
 
   /// @notice Upper bound of `BUFFER_DAYS`.
   function MAX_BUFFER_DAYS() external view returns (uint256);
