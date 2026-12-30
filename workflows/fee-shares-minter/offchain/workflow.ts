@@ -1,11 +1,4 @@
-import {
-  bytesToHex,
-  cre,
-  encodeCallMsg,
-  getNetwork,
-  handler,
-  type Runtime,
-} from '@chainlink/cre-sdk';
+import {bytesToHex, cre, encodeCallMsg, handler, type Runtime} from '@chainlink/cre-sdk';
 import {
   decodeAbiParameters,
   decodeEventLog,
@@ -16,14 +9,13 @@ import {
   zeroAddress,
   type Hex,
 } from 'viem';
-import {shouldSubmit, submitReport} from '../../shared/offchain/checkUpkeep';
+import {shouldSubmit, submitReport, type EvmClient} from '../../shared/offchain/checkUpkeep';
 import {IHubABI} from '../../shared/offchain/abi/IHub';
 import {hubsFor} from '../../shared/offchain/addresses';
+import {createNetworkHandler} from '../../shared/offchain/network';
 import {type Config, type NetworkConfig, type Target, configSchema} from './types';
 
 export {configSchema};
-
-type EvmClient = InstanceType<typeof cre.capabilities.EVMClient>;
 
 type HubAssetPair = {hub: Hex; assetId: bigint};
 
@@ -121,9 +113,6 @@ export function runForTarget(
   runtime.log(`[${label}] mintable=${mintablePairs.length}/${assetCount}`);
 
   const txHash = submitReport(runtime, evmClient, target.minter, performData, label);
-  if (!txHash) {
-    return {minted: 0, skipped: Number(assetCount), assetCount};
-  }
 
   const events = findMintFeeSharesEvents(runtime, evmClient, txHash, target.hub);
   for (const pair of mintablePairs) {
@@ -146,29 +135,15 @@ export function runForTarget(
   return {minted, skipped: Number(assetCount) - minted, assetCount};
 }
 
-export const createTargetHandler = (network: NetworkConfig, target: Target) => {
-  return (runtime: Runtime<Config>): string => {
-    const label = `${network.chainName}:${target.hub}`;
-    const cre_network = getNetwork({
-      chainFamily: 'evm',
-      chainSelectorName: network.chainName,
-      isTestnet: network.isTestnet,
-    });
-    if (!cre_network) {
-      runtime.log(`[${label}] network not found — skipping`);
-      return 'Network not found';
-    }
-    const evmClient = new cre.capabilities.EVMClient(cre_network.chainSelector.selector);
-
-    try {
+export const createTargetHandler = (network: NetworkConfig, target: Target) =>
+  createNetworkHandler<Config>(
+    network,
+    `${network.chainName}:${target.hub}`,
+    (runtime, evmClient) => {
       const res = runForTarget(runtime, evmClient, network, target);
       return `evaluated ${res.assetCount} assets, minted ${res.minted}, skipped ${res.skipped}`;
-    } catch (e) {
-      runtime.log(`[${label}] failed: ${e}`);
-      return 'Processing failed';
-    }
-  };
-};
+    },
+  );
 
 export const initWorkflow = (config: Config) => {
   const cron = new cre.capabilities.CronCapability();

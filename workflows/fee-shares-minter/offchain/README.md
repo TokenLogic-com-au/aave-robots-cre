@@ -3,7 +3,7 @@
 Off-chain workflow that drives the [`FeeSharesMinter`](../src/FeeSharesMinter.sol) on-chain robot. On every cron tick, for each configured `(minter, hub, assetId)` target:
 
 1. Call `checkUpkeep(abi.encode(hub, assetId))` on the robot.
-2. If `upkeepNeeded === true`, estimate gas for `onReport` (skip on revert).
+2. If `upkeepNeeded === true`, estimate gas for `onReport`. A revert, or an estimate above the write gas quota, fails the run.
 3. Sign the returned `performData` and call `writeReport(receiver=minter, report)`.
 
 Because `FeeSharesMinter.onReport` is **permissionless**, no `MailboxCRE` intermediary is needed — the report is delivered directly to the robot.
