@@ -4,18 +4,18 @@ Off-chain CRE workflow driving [`SGhoTopUpExecutor`](../src/SGhoTopUpExecutor.so
 [`AutomationRouter`](../../automation-router). Every six hours it:
 
 1. Reads the last finalized block.
-2. At that block, reads the executor's `getTopUp()` and logs what sGHO owes and holds, the rate,
-   the buffer, the gap, the top-up, the steward's maximum and last funding, and the status. Stops unless
-   the status is `READY`.
-3. At the same block, calls the executor's `checkUpkeep`, which returns the funding request.
-4. Sends the request through the router with the shared `submitRoutedReport`, with `routeId =
-keccak256("sgho-top-up")` and the trigger's cron slot. It reads the router from the executor
-   and the forwarder and chain selector from the router, signs the router report and estimates
-   `onReport` as the forwarder with the signed report's own metadata. A workflow the route
-   doesn't expect fails the estimate, so nothing is written and the run fails.
+2. At that block, reads the executor's `getTopUp()` and logs the amount and the source. Stops if
+   the amount is zero: no top-up is due.
+3. Fails the run if a top-up is due and no Collector source covers it, so that it is noticed.
+4. Sends a report with an empty payload through the router with the shared `submitRoutedReport`,
+   with `routeId = keccak256("sgho-top-up")` and the trigger's cron slot. It reads the router from
+   the executor and the forwarder and chain selector from the router, signs the router report and
+   estimates `onReport` as the forwarder with the signed report's own metadata. A workflow the
+   route doesn't expect fails the estimate, so nothing is written and the run fails.
 
-Every run logs the executor's status, so a skip that needs a human (`PAUSED`,
-`FUNDING_DISABLED`, `INSUFFICIENT_FUNDS`) shows in the logs.
+The read in step 2 only avoids a failed run on a tick with nothing to fund. The executor computes
+the amount and the source again when the router calls it, so the amount funded can differ slightly
+from the one logged.
 
 ## Files
 

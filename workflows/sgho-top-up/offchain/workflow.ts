@@ -1,10 +1,9 @@
 import type {CronPayload, Runtime} from '@chainlink/cre-sdk';
-import {formatUnits} from 'viem';
+import {formatUnits, zeroAddress} from 'viem';
 
 import {ISGhoTopUpExecutorABI} from '../../shared/offchain/abi/ISGhoTopUpExecutor';
-import {shouldSubmit, type EvmClient} from '../../shared/offchain/checkUpkeep';
+import type {EvmClient} from '../../shared/offchain/checkUpkeep';
 import {type Config, configSchema} from '../../shared/offchain/config';
-import {EMPTY_CHECK_DATA} from '../../shared/offchain/constants';
 import {finalizedBlock, read} from '../../shared/offchain/evm';
 import {
   createNetworkHandler,
@@ -17,28 +16,18 @@ export {configSchema};
 
 type ActiveNetwork = DeployedNetwork<Config['evms'][number]>;
 
-// `ISGhoTopUpExecutor.Status` and `FundingType`, in declaration order.
-export const STATUS = [
-  'READY',
-  'PAUSED',
-  'NO_GAP',
-  'FUNDING_DISABLED',
-  'FUNDING_DELAY',
-  'NOT_DUE',
-  'INSUFFICIENT_FUNDS',
-] as const;
-const FUNDING_TYPE = ['GHO', 'A_TOKEN', 'VAULT'] as const;
-
 // One name for the job: the workflow, the router route and the executor.
 export const ROUTE_ID = routeIdOf('sgho-top-up');
+
+// The executor computes the top-up itself at execution and ignores the payload of the report.
+const EMPTY_PAYLOAD = '0x';
 
 const GHO_DECIMALS = 18;
 
 const gho = (amount: bigint) => formatUnits(amount, GHO_DECIMALS);
-const time = (timestamp: bigint) =>
-  timestamp === 0n ? 'never' : new Date(Number(timestamp) * 1000).toISOString();
 
-// Reads and decides at one finalized block; the executor checks the gap again at execution.
+// Reads the top-up at a finalized block, only to skip a tick with nothing to fund: the executor
+// decides the amount and the source again when the router calls it.
 export function runForNetwork(
   runtime: Runtime<Config>,
   evmClient: EvmClient,
@@ -54,34 +43,27 @@ export function runForNetwork(
 
   const executor = network.receiver;
   const blockNumber = finalizedBlock(runtime, evmClient);
-  const topUp = read(runtime, evmClient, {
+  const [amount, , source] = read(runtime, evmClient, {
     abi: ISGhoTopUpExecutorABI,
     address: executor,
     functionName: 'getTopUp',
     blockNumber,
   });
-  const status = STATUS[topUp.status];
-  runtime.log(
-    `[${label}] block=${blockNumber} status=${status}` +
-      ` | owed=${gho(topUp.totalAssets)} held=${gho(topUp.ghoBalance)}` +
-      ` | rate=${topUp.targetRate}bps buffer=${gho(topUp.buffer)}` +
-      ` | gap=${gho(topUp.gap)} topUp=${gho(topUp.amount)}` +
-      ` | maxFunding=${gho(topUp.maxFundingAmount)} lastFunding=${time(topUp.lastFundingTimestamp)}`,
-  );
-  if (status !== 'READY') return `No top-up: ${status}`;
-
-  const request = shouldSubmit(runtime, evmClient, executor, EMPTY_CHECK_DATA, label, blockNumber);
-  if (!request) return 'No top-up';
+  runtime.log(`[${label}] block=${blockNumber} topUp=${gho(amount)} source=${source}`);
+  if (amount === 0n) return 'No top-up due';
+  // A top-up is due and the Collector cannot pay it: fail the run so that it is noticed.
+  if (source === zeroAddress) {
+    throw new Error(`[${label}] no Collector source covers a top-up of ${gho(amount)} GHO`);
+  }
 
   const txHash = submitRoutedReport(
     runtime,
     evmClient,
-    {executor, routeId: ROUTE_ID, slotTimestamp: slot, payload: request},
+    {executor, routeId: ROUTE_ID, slotTimestamp: slot, payload: EMPTY_PAYLOAD},
     label,
   );
-  const source = `${FUNDING_TYPE[topUp.fundingType]} ${topUp.fundingAddress}`;
-  runtime.log(`[${label}] funded ${gho(topUp.amount)} GHO from ${source} | tx=${txHash}`);
-  return `funded ${topUp.amount} from ${source}, tx=${txHash}`;
+  runtime.log(`[${label}] funded about ${gho(amount)} GHO from ${source} | tx=${txHash}`);
+  return `funded about ${amount} from ${source}, tx=${txHash}`;
 }
 
 export const createExecutorHandler = (network: ActiveNetwork) => {

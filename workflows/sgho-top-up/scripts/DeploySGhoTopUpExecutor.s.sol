@@ -5,6 +5,7 @@ import {Script} from 'forge-std/Script.sol';
 
 import {ChainIds} from 'solidity-utils/contracts/utils/ChainHelpers.sol';
 import {AaveV3EthereumLidoAssets} from 'aave-address-book/AaveV3EthereumLido.sol';
+import {AaveV4EthereumTokenizationSpokes} from 'aave-address-book/AaveV4Ethereum.sol';
 
 import {GovernanceOwners} from '../../shared/scripts/GovernanceOwners.sol';
 
@@ -23,9 +24,12 @@ contract DeploySGhoTopUpExecutor is Script {
 
   uint256 public constant BUFFER_DAYS = 7;
 
-  /// @dev The Collector holds Prime GHO aTokens and no GHO vault shares.
+  /// @dev The Prime GHO aToken, which the Collector holds.
   address public constant FUNDING_A_TOKEN = AaveV3EthereumLidoAssets.GHO_A_TOKEN;
-  address public constant FUNDING_VAULT = address(0);
+
+  /// @dev The GHO TokenizationSpoke of Aave V4, whose shares the Collector will hold.
+  address public constant FUNDING_VAULT =
+    address(AaveV4EthereumTokenizationSpokes.CORE_GHO_TOKENIZATION_SPOKE);
 
   function run() external returns (address) {
     require(block.chainid == ChainIds.MAINNET, GovernanceOwners.UnsupportedChain(block.chainid));
