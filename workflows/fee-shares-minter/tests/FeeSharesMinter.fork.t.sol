@@ -16,9 +16,9 @@ contract FeeSharesMinterForkTest is Test {
   using PercentageMath for uint256;
 
   FeeSharesMinter internal minter;
-  address internal owner = makeAddr('fork-owner');
-  address internal guardian = makeAddr('fork-guardian');
-  address internal anyone = makeAddr('fork-anyone');
+  address internal owner = makeAddr('owner');
+  address internal guardian = makeAddr('guardian');
+  address internal anyone = makeAddr('anyone');
 
   IHub internal hub;
   IAccessManagerEnumerable internal accessManager;

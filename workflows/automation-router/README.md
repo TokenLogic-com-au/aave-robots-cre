@@ -1,6 +1,6 @@
 # Automation Router
 
-The CRE entry point of a chain for jobs whose call needs a permission. The router verifies that a report comes from the workflow registered for its route, targets this chain and is fresh, then passes the payload to the route's executor. It holds no funds and no roles, and does not interpret the payload.
+The CRE entry point of a chain for jobs whose call needs a permission. The router verifies that a report comes from the workflow registered for its route, targets this chain and is fresh, then passes the payload to the route's executor. It holds no roles, is not meant to hold funds, and does not interpret the payload.
 
 One router is deployed per chain and shared by every such job.
 
@@ -12,11 +12,11 @@ CRE workflow → KeystoneForwarder → AutomationRouter → executor (one permis
 
 The deciding question is whether an arbitrary caller, choosing the worst possible inputs, could cause a loss.
 
-| Path                         | Use it when                                                              | Shape                                           |
-| ---------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------- |
-| 1. Simple robot              | The function is open to anyone and no caller-chosen input can cause harm | The forwarder calls the robot directly          |
-| 2. Router + executor         | The call requires a role                                                 | Workflow, router, executor holding one role     |
-| 3. Router + guardian adapter | The call requires the guardian slot                                      | The same, with the adapter holding the guardian |
+| Path                         | Use it when                                                              | Shape                                                |
+| ---------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------- |
+| 1. Simple robot              | The function is open to anyone and no caller-chosen input can cause harm | The forwarder calls the robot directly               |
+| 2. Router + executor         | The call requires a role                                                 | Workflow, router, executor holding one role          |
+| 3. Router + guardian adapter | The call requires the guardian slot                                      | The same, with the adapter holding the guardian slot |
 
 Path 1 robots do not use the router: there is no permission to protect, so it would only add contracts to maintain.
 
@@ -36,7 +36,7 @@ Every privileged job has the same four components, and each one trusts only the 
 This separation has three consequences:
 
 - A compromised job is contained. Each executor holds one permission, so a bad report on one route cannot affect another.
-- The routes of a chain are the single list of which workflow can trigger which executor.
+- The routes of a chain say which workflow can trigger which executor. They cannot be listed on-chain: the current set is rebuilt from the `RouteSet` and `RouteRemoved` events.
 - The workflow is treated as untrusted. Limits are enforced on-chain, so the worst case of a fully compromised workflow is bounded by the steward's limits and can be stated per job.
 
 ## Checks in `onReport`
@@ -83,23 +83,28 @@ A route is identified by a `bytes32` id chosen at registration: by convention, t
 | `maxReportAge`      | How long after its slot a report can still be executed, in seconds                        |
 | `paused`            | Whether the route rejects reports                                                         |
 
-Routes are set and removed, not updated: changing a route means removing it and setting it again. A newly set route only accepts reports whose slot is after the block it was set in, so a report signed earlier cannot be executed after a remove and set.
+Routes are set and removed, not updated: changing a route means removing it and setting it again. Redeploying a workflow changes its id, so it needs the owner to remove the route and set it again with the new id. A newly set route only accepts reports whose slot is after the block it was set in, so a report signed earlier cannot be executed after a remove and set.
 
 ## Access control
 
-| Action                                          | Caller            |
-| ----------------------------------------------- | ----------------- |
-| `setRoute`, `removeRoute`                       | Owner             |
-| `setForwarder`                                  | Owner             |
-| `pauseRoute`, `pause` (one route or all routes) | Owner or guardian |
-| `unpauseRoute`, `unpause`                       | Owner             |
-| `updateGuardian`                                | Owner or guardian |
+| Action                                             | Caller            |
+| -------------------------------------------------- | ----------------- |
+| `setRoute`, `removeRoute`                          | Owner             |
+| `setForwarder`                                     | Owner             |
+| `pauseRoute`, `pause` (one route or all routes)    | Owner or guardian |
+| `unpauseRoute`, `unpause`                          | Owner             |
+| `updateGuardian`                                   | Owner or guardian |
+| `emergencyTokenTransfer`, `emergencyEtherTransfer` | Owner             |
 
-Pausing is available to the guardian so that a job can be stopped quickly. Resuming is reserved to the owner. Pausing is easy, unpausing is hard (in case of compromise).
+On Ethereum the owner is the Aave governance executor (`GovernanceV3Ethereum.EXECUTOR_LVL_1`) and the guardian is the Aave Governance Guardian (`GovernanceV3Ethereum.GOVERNANCE_GUARDIAN`), so setting, removing and unpausing a route each take a governance proposal.
+
+The guardian can pause so that a job can be stopped quickly. Only the owner can unpause: a compromised guardian can stop jobs but cannot restart one that was stopped for a reason.
+
+The router is not meant to hold funds. The two rescue functions let the owner recover tokens or ether sent to it by mistake.
 
 ## Dependency on CRE
 
-CRE is the default for privileged jobs because no key is held by a bot: Chainlink's nodes sign the report jointly, at a finalized block. It is also a single vendor, so the design limits what depends on it.
+CRE is the default for privileged jobs because no key is held by a bot: Chainlink's nodes sign the report jointly. It is also a single vendor, so the design limits what depends on it.
 
 - The router is the only contract aware of CRE. Executors and stewards only know that the router called them.
 - If Chainlink replaces its forwarder, the owner calls `setForwarder`. No executor is redeployed and no role is regranted.
@@ -110,14 +115,16 @@ CRE is the default for privileged jobs because no key is held by a bot: Chainlin
 
 - Metadata is decoded in the contract instead of inheriting Chainlink's `ReceiverTemplate`, which validates a single workflow and does not pass the metadata on.
 - The slot is bounded on both sides, not only required to increase.
-- The forwarder can be replaced by the owner.
-- Routes are set and removed instead of updated in place, as per convention.
+- Routes are set and removed instead of updated in place, the pattern Aave contracts use for configuration.
 
 ## Testing
 
 ```bash
 # from the repo root
-forge test --match-path 'workflows/automation-router/tests/*' -vvv
+forge test --match-path 'workflows/automation-router/tests/*' --no-match-contract Fork -vvv
+
+# fork test: delivers reports through the KeystoneForwarder deployed on Ethereum (needs RPC_MAINNET)
+forge test --match-contract AutomationRouterForkTest -vvv
 ```
 
 ## Deployment
@@ -126,3 +133,5 @@ forge test --match-path 'workflows/automation-router/tests/*' -vvv
 make deploy-automation-router env=Mainnet dry=1   # simulate
 make deploy-automation-router env=Mainnet         # broadcast and verify
 ```
+
+The script deploys on Ethereum only. Another chain needs its forwarder and chain selector added to the script.

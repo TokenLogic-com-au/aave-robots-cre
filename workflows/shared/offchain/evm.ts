@@ -21,6 +21,9 @@ import type {EvmClient} from './checkUpkeep';
 
 type Read = 'view' | 'pure';
 
+/// Block a read runs at: a block number, or `'finalized'` for the last finalized block.
+export type ReadBlock = bigint | 'finalized';
+
 /// A view call: `args` is required exactly when the function takes any.
 export type ReadParams<
   TAbi extends Abi,
@@ -31,7 +34,7 @@ export type ReadParams<
   address: Hex;
   functionName: TName;
   /// Block to read at; the latest block if omitted.
-  blockNumber?: bigint;
+  blockNumber?: ReadBlock;
 } & (readonly [] extends TArgs ? {args?: TArgs} : {args: TArgs});
 
 /// Calls a view function and decodes its result, typed from the ABI. Throws if the call reverts.
@@ -49,7 +52,14 @@ export function read<
   const reply = evmClient
     .callContract(runtime, {
       call: encodeCallMsg({from: zeroAddress, to: address, data}),
-      ...(blockNumber === undefined ? {} : {blockNumber: bigintToProtoBigInt(blockNumber)}),
+      ...(blockNumber === undefined
+        ? {}
+        : {
+            blockNumber:
+              blockNumber === 'finalized'
+                ? LAST_FINALIZED_BLOCK_NUMBER
+                : bigintToProtoBigInt(blockNumber),
+          }),
     })
     .result();
   return decodeFunctionResult({abi, functionName, data: bytesToHex(reply.data)} as never);

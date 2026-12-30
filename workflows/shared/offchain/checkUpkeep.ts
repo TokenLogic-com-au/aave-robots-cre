@@ -4,15 +4,15 @@ import {
   cre,
   encodeCallMsg,
   hexToBase64,
-  LAST_FINALIZED_BLOCK_NUMBER,
   TxStatus,
   type Runtime,
 } from '@chainlink/cre-sdk';
 import {EVM_PB} from '@chainlink/cre-sdk/pb';
-import {decodeFunctionResult, encodeFunctionData, zeroAddress, type Hex} from 'viem';
+import {encodeFunctionData, zeroAddress, type Hex} from 'viem';
 
 import {IAaveCREReceiverABI} from './abi/IAaveCREReceiver';
 import {RobotError} from './errors';
+import {read, type ReadBlock} from './evm';
 import {maxWriteGas} from './network';
 import {
   CALL_GAS_DENOMINATOR,
@@ -35,9 +35,6 @@ export type SubmitOptions = {
 const FORWARDER_METADATA_START = 45;
 const FORWARDER_METADATA_END = 109;
 
-/// Block a read runs at: a block number, or `'finalized'` for the last finalized block.
-export type ReadBlock = bigint | 'finalized';
-
 /// Calls `checkUpkeep(checkData)` on the robot, at `block` if given (latest block otherwise).
 /// Returns `performData` if the robot wants `onReport` submitted this tick, or `null` if not.
 /// Throws a `CHECK_UPKEEP_FAILED` `RobotError` if the call fails or returns no data.
@@ -51,37 +48,19 @@ export function shouldSubmit<TConfig>(
   label: string,
   block?: ReadBlock,
 ): Hex | null {
-  const calldata = encodeFunctionData({
-    abi: IAaveCREReceiverABI,
-    functionName: 'checkUpkeep',
-    args: [checkData],
-  });
-  let data: Hex;
+  let upkeepNeeded: boolean;
+  let performData: Hex;
   try {
-    const call = evmClient
-      .callContract(runtime, {
-        call: encodeCallMsg({from: zeroAddress, to: robotAddress as Hex, data: calldata}),
-        ...(block === undefined
-          ? {}
-          : {
-              blockNumber:
-                block === 'finalized' ? LAST_FINALIZED_BLOCK_NUMBER : bigintToProtoBigInt(block),
-            }),
-      })
-      .result();
-    data = bytesToHex(call.data);
+    [upkeepNeeded, performData] = read(runtime, evmClient, {
+      abi: IAaveCREReceiverABI,
+      address: robotAddress as Hex,
+      functionName: 'checkUpkeep',
+      args: [checkData],
+      blockNumber: block,
+    });
   } catch (e) {
     throw new RobotError('CHECK_UPKEEP_FAILED', label, `checkUpkeep call failed: ${e}`);
   }
-  if (data === '0x') {
-    throw new RobotError('CHECK_UPKEEP_FAILED', label, 'checkUpkeep returned no data');
-  }
-
-  const [upkeepNeeded, performData] = decodeFunctionResult({
-    abi: IAaveCREReceiverABI,
-    functionName: 'checkUpkeep',
-    data,
-  });
   runtime.log(`[${label}] checkUpkeep → upkeepNeeded=${upkeepNeeded}`);
   return upkeepNeeded ? performData : null;
 }

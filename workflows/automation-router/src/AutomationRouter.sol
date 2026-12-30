@@ -1,8 +1,14 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
 import {OwnableWithGuardian} from 'solidity-utils/contracts/access-control/OwnableWithGuardian.sol';
+import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
+import {Rescuable} from 'solidity-utils/contracts/utils/Rescuable.sol';
+import {RescuableBase} from 'solidity-utils/contracts/utils/RescuableBase.sol';
+import {IRescuable} from 'solidity-utils/contracts/utils/interfaces/IRescuable.sol';
+import {IRescuableBase} from 'solidity-utils/contracts/utils/interfaces/IRescuableBase.sol';
 import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
+import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol';
 import {ReentrancyGuardTransient} from 'openzeppelin-contracts/contracts/utils/ReentrancyGuardTransient.sol';
 
 import {IReceiver} from 'aave-cre/IReceiver.sol';
@@ -15,8 +21,16 @@ import {IAutomationRouter} from './IAutomationRouter.sol';
 /// workflow and passes their payload to one executor, which holds the job's permission.
 /// @dev Executors only ever see calls from this router, so it is the one contract tied to
 /// Chainlink CRE. If Chainlink replaces its forwarder, the owner calls `setForwarder`: no
-/// executor is redeployed and no role is regranted.
-contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyGuardTransient {
+/// executor is redeployed and no role is regranted. The router is not meant to hold funds: the
+/// owner can rescue tokens sent to it by mistake.
+contract AutomationRouter is
+  IAutomationRouter,
+  OwnableWithGuardian,
+  Rescuable,
+  ReentrancyGuardTransient
+{
+  using SafeCast for uint256;
+
   /// @dev The offset the workflow id (32 bytes) ends at in the report metadata.
   uint256 internal constant WORKFLOW_ID_END = 32;
 
@@ -49,7 +63,7 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
     address initialGuardian_
   ) OwnableWithGuardian(initialOwner_, initialGuardian_) {
     require(initialGuardian_ != address(0), ZeroAddress());
-    require(chainSelector_ != 0, InvalidChainSelector());
+    require(chainSelector_ != 0, ZeroChainSelector());
 
     CHAIN_SELECTOR = chainSelector_;
     _setForwarder(forwarder_);
@@ -102,25 +116,23 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
     address executor,
     uint40 maxReportAge
   ) external onlyOwner {
+    require(routeId != bytes32(0), InvalidRouteId());
+    require(workflowId != bytes32(0), InvalidWorkflowId());
+    require(workflowOwner != address(0), ZeroAddress());
+    require(workflowName != bytes10(0), InvalidWorkflowName());
+    require(maxReportAge != 0, InvalidMaxReportAge());
+    require(_routes[routeId].executor == address(0), RouteAlreadySet());
     require(
-      routeId != bytes32(0) &&
-        workflowId != bytes32(0) &&
-        workflowOwner != address(0) &&
-        workflowName != bytes10(0) &&
-        executor != address(0) &&
-        maxReportAge != 0,
-      InvalidRoute()
+      executor.code.length != 0 && IExecutorBase(executor).ROUTER() == address(this),
+      InvalidExecutor()
     );
-
-    require(_routes[routeId].executor == address(0), RouteAlreadySet(routeId));
-    require(IExecutorBase(executor).ROUTER() == address(this), InvalidExecutor(executor));
 
     _routes[routeId] = Route({
       workflowId: workflowId,
       workflowOwner: workflowOwner,
       workflowName: workflowName,
       executor: executor,
-      lastSlotTimestamp: uint40(block.timestamp),
+      lastSlotTimestamp: block.timestamp.toUint40(),
       maxReportAge: maxReportAge,
       paused: false
     });
@@ -177,11 +189,26 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
     return _forwarder;
   }
 
+  /// @inheritdoc Rescuable
+  function whoCanRescue() public view override returns (address) {
+    return owner();
+  }
+
+  /// @inheritdoc IRescuableBase
+  function maxRescue(
+    address
+  ) public pure override(IRescuableBase, RescuableBase) returns (uint256) {
+    return type(uint256).max;
+  }
+
   /// @inheritdoc IERC165
   function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
     return
       interfaceId == type(IAutomationRouter).interfaceId ||
       interfaceId == type(IReceiver).interfaceId ||
+      interfaceId == type(IWithGuardian).interfaceId ||
+      interfaceId == type(IRescuable).interfaceId ||
+      interfaceId == type(IRescuableBase).interfaceId ||
       interfaceId == type(IERC165).interfaceId;
   }
 
@@ -224,7 +251,7 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
   function _setRoutePaused(bytes32 routeId, bool paused) internal {
     Route storage route = _routes[routeId];
     require(route.executor != address(0), UnknownRoute(routeId));
-    require(route.paused != paused, StateUnchanged());
+    require(route.paused != paused, RouteStateUnchanged());
     route.paused = paused;
 
     emit RoutePaused(routeId, paused);
@@ -233,7 +260,7 @@ contract AutomationRouter is IAutomationRouter, OwnableWithGuardian, ReentrancyG
   /// @dev Updates the pause state of the router.
   /// @param paused True to pause the router, false to unpause it.
   function _setPaused(bool paused) internal {
-    require(_paused != paused, StateUnchanged());
+    require(_paused != paused, RouterStateUnchanged());
     _paused = paused;
 
     emit Paused(paused);

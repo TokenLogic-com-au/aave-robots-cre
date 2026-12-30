@@ -7,6 +7,8 @@ import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
 import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
 import {ReentrancyGuardTransient} from 'openzeppelin-contracts/contracts/utils/ReentrancyGuardTransient.sol';
 import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
+import {IRescuable} from 'solidity-utils/contracts/utils/interfaces/IRescuable.sol';
+import {IRescuableBase} from 'solidity-utils/contracts/utils/interfaces/IRescuableBase.sol';
 import {IReceiver} from 'aave-cre/IReceiver.sol';
 
 import {AutomationRouter} from '../src/AutomationRouter.sol';
@@ -14,6 +16,7 @@ import {IAutomationRouter} from '../src/IAutomationRouter.sol';
 
 import {MockExecutor} from '../../shared/tests/mocks/MockExecutor.sol';
 import {MockReentrantExecutor} from '../../shared/tests/mocks/MockReentrantExecutor.sol';
+import {MockToken} from '../../shared/tests/mocks/MockToken.sol';
 
 contract AutomationRouterTest is Test {
   uint64 internal constant CHAIN_SELECTOR = 5009297550715157269;
@@ -78,14 +81,17 @@ contract AutomationRouterTest is Test {
     new AutomationRouter(forwarder, CHAIN_SELECTOR, owner, address(0));
   }
 
-  function test_constructor_revertsWith_InvalidChainSelector() public {
-    vm.expectRevert(IAutomationRouter.InvalidChainSelector.selector);
+  function test_constructor_revertsWith_ZeroChainSelector() public {
+    vm.expectRevert(IAutomationRouter.ZeroChainSelector.selector);
     new AutomationRouter(forwarder, 0, owner, guardian);
   }
 
   function test_supportsInterface() public view {
     assertTrue(router.supportsInterface(type(IAutomationRouter).interfaceId), 'IAutomationRouter');
     assertTrue(router.supportsInterface(type(IReceiver).interfaceId), 'IReceiver');
+    assertTrue(router.supportsInterface(type(IWithGuardian).interfaceId), 'IWithGuardian');
+    assertTrue(router.supportsInterface(type(IRescuable).interfaceId), 'IRescuable');
+    assertTrue(router.supportsInterface(type(IRescuableBase).interfaceId), 'IRescuableBase');
     assertTrue(router.supportsInterface(type(IERC165).interfaceId), 'IERC165');
     assertFalse(router.supportsInterface(0xffffffff), 'unknown');
   }
@@ -314,7 +320,7 @@ contract AutomationRouterTest is Test {
   }
 
   function test_setRoute_revertsWith_RouteAlreadySet() public {
-    vm.expectRevert(abi.encodeWithSelector(IAutomationRouter.RouteAlreadySet.selector, ROUTE_ID));
+    vm.expectRevert(IAutomationRouter.RouteAlreadySet.selector);
     vm.prank(owner);
     router.setRoute(
       ROUTE_ID,
@@ -326,8 +332,8 @@ contract AutomationRouterTest is Test {
     );
   }
 
-  function test_setRoute_revertsWith_InvalidRoute_whenRouteIdIsZero() public {
-    vm.expectRevert(IAutomationRouter.InvalidRoute.selector);
+  function test_setRoute_revertsWith_InvalidRouteId() public {
+    vm.expectRevert(IAutomationRouter.InvalidRouteId.selector);
     vm.prank(owner);
     router.setRoute(
       bytes32(0),
@@ -339,8 +345,8 @@ contract AutomationRouterTest is Test {
     );
   }
 
-  function test_setRoute_revertsWith_InvalidRoute_whenWorkflowIdIsZero() public {
-    vm.expectRevert(IAutomationRouter.InvalidRoute.selector);
+  function test_setRoute_revertsWith_InvalidWorkflowId() public {
+    vm.expectRevert(IAutomationRouter.InvalidWorkflowId.selector);
     vm.prank(owner);
     router.setRoute(
       OTHER_ROUTE_ID,
@@ -352,8 +358,8 @@ contract AutomationRouterTest is Test {
     );
   }
 
-  function test_setRoute_revertsWith_InvalidRoute_whenWorkflowOwnerIsZero() public {
-    vm.expectRevert(IAutomationRouter.InvalidRoute.selector);
+  function test_setRoute_revertsWith_ZeroAddress() public {
+    vm.expectRevert(IAutomationRouter.ZeroAddress.selector);
     vm.prank(owner);
     router.setRoute(
       OTHER_ROUTE_ID,
@@ -365,8 +371,8 @@ contract AutomationRouterTest is Test {
     );
   }
 
-  function test_setRoute_revertsWith_InvalidRoute_whenWorkflowNameIsZero() public {
-    vm.expectRevert(IAutomationRouter.InvalidRoute.selector);
+  function test_setRoute_revertsWith_InvalidWorkflowName() public {
+    vm.expectRevert(IAutomationRouter.InvalidWorkflowName.selector);
     vm.prank(owner);
     router.setRoute(
       OTHER_ROUTE_ID,
@@ -378,8 +384,8 @@ contract AutomationRouterTest is Test {
     );
   }
 
-  function test_setRoute_revertsWith_InvalidRoute_whenExecutorIsZero() public {
-    vm.expectRevert(IAutomationRouter.InvalidRoute.selector);
+  function test_setRoute_revertsWith_InvalidExecutor_whenExecutorIsZero() public {
+    vm.expectRevert(IAutomationRouter.InvalidExecutor.selector);
     vm.prank(owner);
     router.setRoute(
       OTHER_ROUTE_ID,
@@ -391,8 +397,8 @@ contract AutomationRouterTest is Test {
     );
   }
 
-  function test_setRoute_revertsWith_InvalidRoute_whenMaxReportAgeIsZero() public {
-    vm.expectRevert(IAutomationRouter.InvalidRoute.selector);
+  function test_setRoute_revertsWith_InvalidMaxReportAge() public {
+    vm.expectRevert(IAutomationRouter.InvalidMaxReportAge.selector);
     vm.prank(owner);
     router.setRoute(
       OTHER_ROUTE_ID,
@@ -404,9 +410,15 @@ contract AutomationRouterTest is Test {
     );
   }
 
-  function test_setRoute_revertsWith_InvalidExecutor() public {
+  function test_setRoute_revertsWith_InvalidExecutor_whenExecutorHasNoCode() public {
+    vm.expectRevert(IAutomationRouter.InvalidExecutor.selector);
+    vm.prank(owner);
+    router.setRoute(OTHER_ROUTE_ID, WORKFLOW_ID, workflowOwner, WORKFLOW_NAME, bob, MAX_REPORT_AGE);
+  }
+
+  function test_setRoute_revertsWith_InvalidExecutor_whenRouterIsNotThisContract() public {
     address foreign = address(new MockExecutor(bob));
-    vm.expectRevert(abi.encodeWithSelector(IAutomationRouter.InvalidExecutor.selector, foreign));
+    vm.expectRevert(IAutomationRouter.InvalidExecutor.selector);
     vm.prank(owner);
     router.setRoute(
       OTHER_ROUTE_ID,
@@ -547,14 +559,18 @@ contract AutomationRouterTest is Test {
     router.pauseRoute(other);
   }
 
-  function test_pauseRoute_revertsWith_StateUnchanged() public {
+  function test_pauseRoute_revertsWith_RouteStateUnchanged() public {
     vm.startPrank(owner);
-    vm.expectRevert(IAutomationRouter.StateUnchanged.selector);
-    router.unpauseRoute(ROUTE_ID);
     router.pauseRoute(ROUTE_ID);
-    vm.expectRevert(IAutomationRouter.StateUnchanged.selector);
+    vm.expectRevert(IAutomationRouter.RouteStateUnchanged.selector);
     router.pauseRoute(ROUTE_ID);
     vm.stopPrank();
+  }
+
+  function test_unpauseRoute_revertsWith_RouteStateUnchanged() public {
+    vm.expectRevert(IAutomationRouter.RouteStateUnchanged.selector);
+    vm.prank(owner);
+    router.unpauseRoute(ROUTE_ID);
   }
 
   function test_pause() public {
@@ -595,14 +611,162 @@ contract AutomationRouterTest is Test {
     router.unpause();
   }
 
-  function test_pause_revertsWith_StateUnchanged() public {
+  function test_pause_revertsWith_RouterStateUnchanged() public {
     vm.startPrank(owner);
-    vm.expectRevert(IAutomationRouter.StateUnchanged.selector);
-    router.unpause();
     router.pause();
-    vm.expectRevert(IAutomationRouter.StateUnchanged.selector);
+    vm.expectRevert(IAutomationRouter.RouterStateUnchanged.selector);
     router.pause();
     vm.stopPrank();
+  }
+
+  function test_unpause_revertsWith_RouterStateUnchanged() public {
+    vm.expectRevert(IAutomationRouter.RouterStateUnchanged.selector);
+    vm.prank(owner);
+    router.unpause();
+  }
+
+  function test_emergencyTokenTransfer() public {
+    MockToken token = new MockToken();
+    token.mint(address(router), 100);
+
+    vm.expectEmit(true, true, true, true, address(router));
+    emit IRescuableBase.ERC20Rescued(owner, address(token), bob, 100);
+    vm.prank(owner);
+    router.emergencyTokenTransfer(address(token), bob, 100);
+
+    assertEq(token.balanceOf(bob), 100, 'recipient');
+    assertEq(token.balanceOf(address(router)), 0, 'router');
+  }
+
+  function test_emergencyTokenTransfer_revertsWith_OnlyRescueGuardian() public {
+    vm.expectRevert(IRescuable.OnlyRescueGuardian.selector);
+    vm.prank(guardian);
+    router.emergencyTokenTransfer(address(1), bob, 1);
+  }
+
+  function test_emergencyEtherTransfer() public {
+    vm.deal(address(router), 1 ether);
+
+    vm.expectEmit(true, true, true, true, address(router));
+    emit IRescuableBase.NativeTokensRescued(owner, bob, 1 ether);
+    vm.prank(owner);
+    router.emergencyEtherTransfer(bob, 1 ether);
+
+    assertEq(bob.balance, 1 ether, 'recipient');
+    assertEq(address(router).balance, 0, 'router');
+  }
+
+  function test_emergencyEtherTransfer_revertsWith_OnlyRescueGuardian() public {
+    vm.expectRevert(IRescuable.OnlyRescueGuardian.selector);
+    vm.prank(guardian);
+    router.emergencyEtherTransfer(bob, 1);
+  }
+
+  function test_whoCanRescue() public view {
+    assertEq(router.whoCanRescue(), owner, 'rescuer');
+  }
+
+  function test_fuzz_maxRescue(address token) public view {
+    assertEq(router.maxRescue(token), type(uint256).max, 'max rescue');
+  }
+
+  function test_fuzz_onReport_passesThePayload(bytes memory payload) public {
+    _onReport(abi.encode(ROUTE_ID, CHAIN_SELECTOR, SLOT, payload));
+
+    assertEq(executor.calls(), 1, 'calls');
+    assertEq(executor.lastPayload(), payload, 'payload');
+  }
+
+  function test_fuzz_onReport_revertsWith_UnknownRoute(bytes32 routeId) public {
+    if (routeId == ROUTE_ID) routeId = OTHER_ROUTE_ID;
+    vm.expectRevert(abi.encodeWithSelector(IAutomationRouter.UnknownRoute.selector, routeId));
+    _onReport(_report(routeId, CHAIN_SELECTOR, SLOT));
+  }
+
+  function test_fuzz_onReport_revertsWith_InvalidMetadataLength(uint256 length) public {
+    // The workflow owner ends at byte 62.
+    length = bound(length, 0, 61);
+    vm.expectRevert(IAutomationRouter.InvalidMetadataLength.selector);
+    vm.prank(forwarder);
+    router.onReport(new bytes(length), _validReport());
+  }
+
+  function test_fuzz_onReport_revertsWith_InvalidWorkflow(
+    bytes32 workflowId,
+    bytes10 workflowName,
+    address workflowOwner_
+  ) public {
+    if (
+      workflowId == WORKFLOW_ID && workflowName == WORKFLOW_NAME && workflowOwner_ == workflowOwner
+    ) workflowId = ~workflowId;
+    _expectInvalidWorkflow(workflowId, workflowName, workflowOwner_);
+  }
+
+  function test_fuzz_onReport_revertsWith_InvalidChainSelector(uint64 chainSelector) public {
+    chainSelector = uint64(bound(chainSelector, 0, type(uint64).max - 1));
+    if (chainSelector >= CHAIN_SELECTOR) ++chainSelector;
+    vm.expectRevert(IAutomationRouter.InvalidChainSelector.selector);
+    _onReport(_report(ROUTE_ID, chainSelector, SLOT));
+  }
+
+  function test_fuzz_onReport_revertsWith_StaleReport(uint40 slot) public {
+    slot = uint40(bound(slot, 0, ROUTE_SET_AT));
+    vm.expectRevert(
+      abi.encodeWithSelector(IAutomationRouter.StaleReport.selector, ROUTE_ID, slot, ROUTE_SET_AT)
+    );
+    _onReport(_report(ROUTE_ID, CHAIN_SELECTOR, slot));
+  }
+
+  function test_fuzz_onReport_revertsWith_FutureReport(uint40 slot) public {
+    slot = uint40(bound(slot, SLOT + MAX_SLOT_DRIFT + 1, type(uint40).max));
+    vm.expectRevert(
+      abi.encodeWithSelector(IAutomationRouter.FutureReport.selector, ROUTE_ID, slot)
+    );
+    _onReport(_report(ROUTE_ID, CHAIN_SELECTOR, slot));
+  }
+
+  function test_fuzz_setRoute(
+    bytes32 routeId,
+    bytes32 workflowId,
+    address workflowOwner_,
+    bytes10 workflowName,
+    uint40 maxReportAge,
+    uint40 timestamp
+  ) public {
+    if (routeId == bytes32(0) || routeId == ROUTE_ID) routeId = OTHER_ROUTE_ID;
+    if (workflowId == bytes32(0)) workflowId = WORKFLOW_ID;
+    if (workflowOwner_ == address(0)) workflowOwner_ = workflowOwner;
+    if (workflowName == bytes10(0)) workflowName = WORKFLOW_NAME;
+    maxReportAge = uint40(bound(maxReportAge, 1, type(uint40).max));
+    vm.warp(timestamp);
+
+    vm.expectEmit(true, true, true, true, address(router));
+    emit IAutomationRouter.RouteSet(
+      routeId,
+      workflowId,
+      workflowOwner_,
+      workflowName,
+      address(executor),
+      maxReportAge
+    );
+    vm.prank(owner);
+    router.setRoute(
+      routeId,
+      workflowId,
+      workflowOwner_,
+      workflowName,
+      address(executor),
+      maxReportAge
+    );
+
+    IAutomationRouter.Route memory route = router.getRoute(routeId);
+    assertEq(route.workflowId, workflowId, 'workflow id');
+    assertEq(route.workflowOwner, workflowOwner_, 'workflow owner');
+    assertEq(route.workflowName, workflowName, 'workflow name');
+    assertEq(route.executor, address(executor), 'executor');
+    assertEq(route.lastSlotTimestamp, timestamp, 'last slot');
+    assertEq(route.maxReportAge, maxReportAge, 'max report age');
+    assertFalse(route.paused, 'paused');
   }
 
   /// @dev An executor that is also the forwarder delivers a second, valid report from inside the
