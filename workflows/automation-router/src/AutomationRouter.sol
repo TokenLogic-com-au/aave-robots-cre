@@ -3,9 +3,9 @@ pragma solidity 0.8.28;
 
 import {OwnableWithGuardian} from 'solidity-utils/contracts/access-control/OwnableWithGuardian.sol';
 import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
-import {Rescuable} from 'solidity-utils/contracts/utils/Rescuable.sol';
+import {PermissionlessRescuable} from 'solidity-utils/contracts/utils/PermissionlessRescuable.sol';
 import {RescuableBase} from 'solidity-utils/contracts/utils/RescuableBase.sol';
-import {IRescuable} from 'solidity-utils/contracts/utils/interfaces/IRescuable.sol';
+import {IPermissionlessRescuable} from 'solidity-utils/contracts/utils/interfaces/IPermissionlessRescuable.sol';
 import {IRescuableBase} from 'solidity-utils/contracts/utils/interfaces/IRescuableBase.sol';
 import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
 import {SafeCast} from 'openzeppelin-contracts/contracts/utils/math/SafeCast.sol';
@@ -21,12 +21,12 @@ import {IAutomationRouter} from './IAutomationRouter.sol';
 /// workflow and passes their payload to one executor, which holds the job's permission.
 /// @dev Executors only ever see calls from this router, so it is the one contract tied to
 /// Chainlink CRE. If Chainlink replaces its forwarder, the owner calls `setForwarder`: no
-/// executor is redeployed and no role is regranted. The router is not meant to hold funds: the
-/// owner can rescue tokens sent to it by mistake.
+/// executor is redeployed and no role is regranted. The router is not meant to hold funds:
+/// anyone can send tokens it holds by mistake to the Collector.
 contract AutomationRouter is
   IAutomationRouter,
   OwnableWithGuardian,
-  Rescuable,
+  PermissionlessRescuable,
   ReentrancyGuardTransient
 {
   using SafeCast for uint256;
@@ -47,6 +47,9 @@ contract AutomationRouter is
   /// @inheritdoc IAutomationRouter
   uint64 public immutable override CHAIN_SELECTOR;
 
+  /// @inheritdoc IAutomationRouter
+  address public immutable override COLLECTOR;
+
   address internal _forwarder;
   bool internal _paused;
 
@@ -54,18 +57,21 @@ contract AutomationRouter is
 
   /// @param forwarder_ The address of the CRE forwarder allowed to call `onReport`.
   /// @param chainSelector_ The CRE chain selector of this chain.
+  /// @param collector_ The address of the Aave Collector, which receives rescued funds.
   /// @param initialOwner_ The address of the initial owner.
   /// @param initialGuardian_ The address of the initial guardian.
   constructor(
     address forwarder_,
     uint64 chainSelector_,
+    address collector_,
     address initialOwner_,
     address initialGuardian_
   ) OwnableWithGuardian(initialOwner_, initialGuardian_) {
-    require(initialGuardian_ != address(0), ZeroAddress());
+    require(collector_ != address(0) && initialGuardian_ != address(0), ZeroAddress());
     require(chainSelector_ != 0, ZeroChainSelector());
 
     CHAIN_SELECTOR = chainSelector_;
+    COLLECTOR = collector_;
     _setForwarder(forwarder_);
   }
 
@@ -189,9 +195,9 @@ contract AutomationRouter is
     return _forwarder;
   }
 
-  /// @inheritdoc Rescuable
-  function whoCanRescue() public view override returns (address) {
-    return owner();
+  /// @inheritdoc IPermissionlessRescuable
+  function whoShouldReceiveFunds() public view override returns (address) {
+    return COLLECTOR;
   }
 
   /// @inheritdoc IRescuableBase
@@ -207,7 +213,7 @@ contract AutomationRouter is
       interfaceId == type(IAutomationRouter).interfaceId ||
       interfaceId == type(IReceiver).interfaceId ||
       interfaceId == type(IWithGuardian).interfaceId ||
-      interfaceId == type(IRescuable).interfaceId ||
+      interfaceId == type(IPermissionlessRescuable).interfaceId ||
       interfaceId == type(IRescuableBase).interfaceId ||
       interfaceId == type(IERC165).interfaceId;
   }

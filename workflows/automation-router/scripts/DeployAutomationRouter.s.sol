@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.0;
 
 import {Script} from 'forge-std/Script.sol';
 
 import {ChainIds} from 'solidity-utils/contracts/utils/ChainHelpers.sol';
+import {AaveV3Ethereum} from 'aave-address-book/AaveV3Ethereum.sol';
 
 import {GovernanceOwners} from '../../shared/scripts/GovernanceOwners.sol';
 
@@ -27,6 +28,7 @@ contract DeployAutomationRouter is Script {
     AutomationRouter router = new AutomationRouter(
       ETHEREUM_FORWARDER,
       ETHEREUM_CHAIN_SELECTOR,
+      address(AaveV3Ethereum.COLLECTOR),
       owner,
       guardian
     );

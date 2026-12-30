@@ -64,7 +64,13 @@ contract AutomationRouterForkTest is Test {
     forwarder = IKeystoneForwarder(deploy.ETHEREUM_FORWARDER());
     chainSelector = deploy.ETHEREUM_CHAIN_SELECTOR();
 
-    router = new AutomationRouter(address(forwarder), chainSelector, owner, guardian);
+    router = new AutomationRouter(
+      address(forwarder),
+      chainSelector,
+      makeAddr('collector'),
+      owner,
+      guardian
+    );
     executor = new MockExecutor(address(router));
     vm.prank(owner);
     router.setRoute(
@@ -148,6 +154,9 @@ contract AutomationRouterForkTest is Test {
     bytes[] memory signatures = new bytes[](F + 1);
     for (uint256 i = 0; i < signatures.length; ++i) {
       (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerKeys[i], hash);
+      // `vm.sign` returns `v` as 27 or 28. The forwarder takes the recovery id (0 or 1) as the
+      // last byte of a signature and adds 27 before `ecrecover`:
+      // https://github.com/smartcontractkit/chainlink-evm/blob/b6427ea1f4847d640abdf24dbd6c6f01d7799d59/contracts/cre/src/v1/KeystoneForwarder.sol
       signatures[i] = abi.encodePacked(r, s, v - 27);
     }
 

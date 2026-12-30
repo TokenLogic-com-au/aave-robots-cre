@@ -7,7 +7,7 @@ import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
 import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
 import {ReentrancyGuardTransient} from 'openzeppelin-contracts/contracts/utils/ReentrancyGuardTransient.sol';
 import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
-import {IRescuable} from 'solidity-utils/contracts/utils/interfaces/IRescuable.sol';
+import {IPermissionlessRescuable} from 'solidity-utils/contracts/utils/interfaces/IPermissionlessRescuable.sol';
 import {IRescuableBase} from 'solidity-utils/contracts/utils/interfaces/IRescuableBase.sol';
 import {IReceiver} from 'aave-cre/IReceiver.sol';
 
@@ -39,10 +39,11 @@ contract AutomationRouterTest is Test {
   address internal guardian = makeAddr('guardian');
   address internal bob = makeAddr('bob');
   address internal forwarder = makeAddr('forwarder');
+  address internal collector = makeAddr('collector');
   address internal workflowOwner = makeAddr('workflowOwner');
 
   function setUp() public {
-    router = new AutomationRouter(forwarder, CHAIN_SELECTOR, owner, guardian);
+    router = new AutomationRouter(forwarder, CHAIN_SELECTOR, collector, owner, guardian);
     executor = new MockExecutor(address(router));
     vm.warp(ROUTE_SET_AT);
     vm.prank(owner);
@@ -62,35 +63,44 @@ contract AutomationRouterTest is Test {
     assertEq(router.guardian(), guardian, 'guardian');
     assertEq(router.forwarder(), forwarder, 'forwarder');
     assertEq(router.CHAIN_SELECTOR(), CHAIN_SELECTOR, 'chain selector');
+    assertEq(router.COLLECTOR(), collector, 'collector');
     assertEq(router.MAX_SLOT_DRIFT(), MAX_SLOT_DRIFT, 'max slot drift');
     assertFalse(router.isPaused(), 'paused');
   }
 
   function test_constructor_revertsWith_OwnableInvalidOwner() public {
     vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableInvalidOwner.selector, address(0)));
-    new AutomationRouter(forwarder, CHAIN_SELECTOR, address(0), guardian);
+    new AutomationRouter(forwarder, CHAIN_SELECTOR, collector, address(0), guardian);
   }
 
   function test_constructor_revertsWith_ZeroAddress_whenForwarderIsZero() public {
     vm.expectRevert(IAutomationRouter.ZeroAddress.selector);
-    new AutomationRouter(address(0), CHAIN_SELECTOR, owner, guardian);
+    new AutomationRouter(address(0), CHAIN_SELECTOR, collector, owner, guardian);
   }
 
   function test_constructor_revertsWith_ZeroAddress_whenGuardianIsZero() public {
     vm.expectRevert(IAutomationRouter.ZeroAddress.selector);
-    new AutomationRouter(forwarder, CHAIN_SELECTOR, owner, address(0));
+    new AutomationRouter(forwarder, CHAIN_SELECTOR, collector, owner, address(0));
+  }
+
+  function test_constructor_revertsWith_ZeroAddress_whenCollectorIsZero() public {
+    vm.expectRevert(IAutomationRouter.ZeroAddress.selector);
+    new AutomationRouter(forwarder, CHAIN_SELECTOR, address(0), owner, guardian);
   }
 
   function test_constructor_revertsWith_ZeroChainSelector() public {
     vm.expectRevert(IAutomationRouter.ZeroChainSelector.selector);
-    new AutomationRouter(forwarder, 0, owner, guardian);
+    new AutomationRouter(forwarder, 0, collector, owner, guardian);
   }
 
   function test_supportsInterface() public view {
     assertTrue(router.supportsInterface(type(IAutomationRouter).interfaceId), 'IAutomationRouter');
     assertTrue(router.supportsInterface(type(IReceiver).interfaceId), 'IReceiver');
     assertTrue(router.supportsInterface(type(IWithGuardian).interfaceId), 'IWithGuardian');
-    assertTrue(router.supportsInterface(type(IRescuable).interfaceId), 'IRescuable');
+    assertTrue(
+      router.supportsInterface(type(IPermissionlessRescuable).interfaceId),
+      'IPermissionlessRescuable'
+    );
     assertTrue(router.supportsInterface(type(IRescuableBase).interfaceId), 'IRescuableBase');
     assertTrue(router.supportsInterface(type(IERC165).interfaceId), 'IERC165');
     assertFalse(router.supportsInterface(0xffffffff), 'unknown');
@@ -630,40 +640,44 @@ contract AutomationRouterTest is Test {
     token.mint(address(router), 100);
 
     vm.expectEmit(true, true, true, true, address(router));
-    emit IRescuableBase.ERC20Rescued(owner, address(token), bob, 100);
-    vm.prank(owner);
-    router.emergencyTokenTransfer(address(token), bob, 100);
+    emit IRescuableBase.ERC20Rescued(bob, address(token), collector, 100);
+    vm.prank(bob);
+    router.emergencyTokenTransfer(address(token), 100);
 
-    assertEq(token.balanceOf(bob), 100, 'recipient');
+    assertEq(token.balanceOf(collector), 100, 'collector');
     assertEq(token.balanceOf(address(router)), 0, 'router');
-  }
-
-  function test_emergencyTokenTransfer_revertsWith_OnlyRescueGuardian() public {
-    vm.expectRevert(IRescuable.OnlyRescueGuardian.selector);
-    vm.prank(guardian);
-    router.emergencyTokenTransfer(address(1), bob, 1);
   }
 
   function test_emergencyEtherTransfer() public {
     vm.deal(address(router), 1 ether);
 
     vm.expectEmit(true, true, true, true, address(router));
-    emit IRescuableBase.NativeTokensRescued(owner, bob, 1 ether);
-    vm.prank(owner);
-    router.emergencyEtherTransfer(bob, 1 ether);
+    emit IRescuableBase.NativeTokensRescued(bob, collector, 1 ether);
+    vm.prank(bob);
+    router.emergencyEtherTransfer(1 ether);
 
-    assertEq(bob.balance, 1 ether, 'recipient');
+    assertEq(collector.balance, 1 ether, 'collector');
     assertEq(address(router).balance, 0, 'router');
   }
 
-  function test_emergencyEtherTransfer_revertsWith_OnlyRescueGuardian() public {
-    vm.expectRevert(IRescuable.OnlyRescueGuardian.selector);
-    vm.prank(guardian);
-    router.emergencyEtherTransfer(bob, 1);
+  function test_whoShouldReceiveFunds() public view {
+    assertEq(router.whoShouldReceiveFunds(), collector, 'recipient');
   }
 
-  function test_whoCanRescue() public view {
-    assertEq(router.whoCanRescue(), owner, 'rescuer');
+  function test_fuzz_emergencyTokenTransfer(
+    address caller,
+    uint256 balance,
+    uint256 amount
+  ) public {
+    amount = bound(amount, 0, balance);
+    MockToken token = new MockToken();
+    token.mint(address(router), balance);
+
+    vm.prank(caller);
+    router.emergencyTokenTransfer(address(token), amount);
+
+    assertEq(token.balanceOf(collector), amount, 'collector');
+    assertEq(token.balanceOf(address(router)), balance - amount, 'router');
   }
 
   function test_fuzz_maxRescue(address token) public view {
@@ -678,7 +692,7 @@ contract AutomationRouterTest is Test {
   }
 
   function test_fuzz_onReport_revertsWith_UnknownRoute(bytes32 routeId) public {
-    if (routeId == ROUTE_ID) routeId = OTHER_ROUTE_ID;
+    vm.assume(routeId != ROUTE_ID);
     vm.expectRevert(abi.encodeWithSelector(IAutomationRouter.UnknownRoute.selector, routeId));
     _onReport(_report(routeId, CHAIN_SELECTOR, SLOT));
   }
@@ -696,15 +710,14 @@ contract AutomationRouterTest is Test {
     bytes10 workflowName,
     address workflowOwner_
   ) public {
-    if (
-      workflowId == WORKFLOW_ID && workflowName == WORKFLOW_NAME && workflowOwner_ == workflowOwner
-    ) workflowId = ~workflowId;
+    vm.assume(
+      workflowId != WORKFLOW_ID || workflowName != WORKFLOW_NAME || workflowOwner_ != workflowOwner
+    );
     _expectInvalidWorkflow(workflowId, workflowName, workflowOwner_);
   }
 
   function test_fuzz_onReport_revertsWith_InvalidChainSelector(uint64 chainSelector) public {
-    chainSelector = uint64(bound(chainSelector, 0, type(uint64).max - 1));
-    if (chainSelector >= CHAIN_SELECTOR) ++chainSelector;
+    vm.assume(chainSelector != CHAIN_SELECTOR);
     vm.expectRevert(IAutomationRouter.InvalidChainSelector.selector);
     _onReport(_report(ROUTE_ID, chainSelector, SLOT));
   }
@@ -733,10 +746,10 @@ contract AutomationRouterTest is Test {
     uint40 maxReportAge,
     uint40 timestamp
   ) public {
-    if (routeId == bytes32(0) || routeId == ROUTE_ID) routeId = OTHER_ROUTE_ID;
-    if (workflowId == bytes32(0)) workflowId = WORKFLOW_ID;
-    if (workflowOwner_ == address(0)) workflowOwner_ = workflowOwner;
-    if (workflowName == bytes10(0)) workflowName = WORKFLOW_NAME;
+    vm.assume(routeId != bytes32(0) && routeId != ROUTE_ID);
+    vm.assume(workflowId != bytes32(0));
+    vm.assume(workflowOwner_ != address(0));
+    vm.assume(workflowName != bytes10(0));
     maxReportAge = uint40(bound(maxReportAge, 1, type(uint40).max));
     vm.warp(timestamp);
 

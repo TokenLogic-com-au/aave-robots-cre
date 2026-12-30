@@ -94,13 +94,13 @@ Routes are set and removed, not updated: changing a route means removing it and 
 | `pauseRoute`, `pause` (one route or all routes)    | Owner or guardian |
 | `unpauseRoute`, `unpause`                          | Owner             |
 | `updateGuardian`                                   | Owner or guardian |
-| `emergencyTokenTransfer`, `emergencyEtherTransfer` | Owner             |
+| `emergencyTokenTransfer`, `emergencyEtherTransfer` | Anyone            |
 
 On Ethereum the owner is the Aave governance executor (`GovernanceV3Ethereum.EXECUTOR_LVL_1`) and the guardian is the Aave Governance Guardian (`GovernanceV3Ethereum.GOVERNANCE_GUARDIAN`), so setting, removing and unpausing a route each take a governance proposal.
 
 The guardian can pause so that a job can be stopped quickly. Only the owner can unpause: a compromised guardian can stop jobs but cannot restart one that was stopped for a reason.
 
-The router is not meant to hold funds. The two rescue functions let the owner recover tokens or ether sent to it by mistake.
+The router is not meant to hold funds. Anyone can call the two rescue functions, which send tokens or ether it holds by mistake to the Aave Collector, set at deployment. The recipient is fixed, so a rescue needs no vote.
 
 ## Dependency on CRE
 

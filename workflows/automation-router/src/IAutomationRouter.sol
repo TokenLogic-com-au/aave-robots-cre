@@ -231,4 +231,8 @@ interface IAutomationRouter is IReceiver {
   /// @notice Returns the CRE chain selector of the chain the router is deployed on.
   /// @return The chain selector.
   function CHAIN_SELECTOR() external view returns (uint64);
+
+  /// @notice Returns the Aave Collector, which receives the funds rescued from the router.
+  /// @return The address of the Collector.
+  function COLLECTOR() external view returns (address);
 }
