@@ -72,7 +72,12 @@ contract SGhoTopUpExecutorFork is Test {
   }
 
   function test_deployScript_revertsUntilTheStewardCanFund() public {
-    vm.expectRevert(bytes('steward cannot fund sGHO'));
+    vm.expectRevert(
+      abi.encodeWithSelector(
+        DeploySGhoTopUpExecutor.StewardCannotFund.selector,
+        GhoEthereum.SGHO_STEWARD
+      )
+    );
     script.run();
   }
 

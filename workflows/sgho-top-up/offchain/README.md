@@ -12,7 +12,7 @@ Off-chain CRE workflow driving [`SGhoTopUpExecutor`](../src/SGhoTopUpExecutor.so
 keccak256("sgho-top-up")` and the trigger's cron slot. It reads the router from the executor
    and the forwarder and chain selector from the router, signs the router report and estimates
    `onReport` as the forwarder with the signed report's own metadata. A workflow the route
-   doesn't expect fails the estimate, so nothing is written.
+   doesn't expect fails the estimate, so nothing is written and the run fails.
 
 Every run logs the executor's status, so a skip that needs a human (`PAUSED`,
 `ABOVE_MAX_FUNDING`, `INSUFFICIENT_FUNDS`) shows in the logs.

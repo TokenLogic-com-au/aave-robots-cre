@@ -11,7 +11,7 @@ import {ISGhoTopUpExecutor} from './ISGhoTopUpExecutor.sol';
 import {IsGho, IsGhoSteward} from './IsGhoSteward.sol';
 
 /// @title SGhoTopUpExecutor
-/// @author Aave Labs
+/// @author TokenLogic
 /// @notice Tops sGHO up to what it owes plus `BUFFER_DAYS` of yield, with Collector funds sent
 /// through the sGhoSteward. Runs the requests the `AutomationRouter` passes on.
 /// @dev Holds `FUNDING_MANAGER_ROLE` on the steward and nothing else. The steward enforces the

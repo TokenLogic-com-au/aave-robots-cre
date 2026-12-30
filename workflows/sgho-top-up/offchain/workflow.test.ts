@@ -20,6 +20,7 @@ import {
   chainSelectorOf,
   encodeCheckUpkeepResult,
   mockWrite,
+  robotErrorOf,
   TEST_REPORT_METADATA,
   TEST_TX_HASH,
 } from '../../shared/offchain/testing/mocks';
@@ -158,7 +159,7 @@ describe('sgho-top-up workflow', () => {
     expect(writes).toEqual([]);
   });
 
-  test('does not write when the onReport estimate reverts', () => {
+  test('throws ESTIMATE_REVERTED without writing when the onReport estimate reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     mockChain(evmMock, READY);
     const {writes} = mockWrite(evmMock);
@@ -166,7 +167,7 @@ describe('sgho-top-up workflow', () => {
       throw new Error('InvalidWorkflow');
     };
 
-    expect(run()).toBe('submit skipped');
+    expect(robotErrorOf(run).code).toBe('ESTIMATE_REVERTED');
     expect(writes).toEqual([]);
   });
 
