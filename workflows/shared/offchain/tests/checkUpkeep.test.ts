@@ -71,7 +71,7 @@ describe('shouldSubmit', () => {
       shouldSubmit(newTestRuntime(), evmClient(), RECEIVER, '0x', LABEL),
     );
     expect(error.code).toBe('CHECK_UPKEEP_FAILED');
-    expect(error.message).toContain('checkUpkeep returned no data');
+    expect(error.message).toContain('Cannot decode zero data');
   });
 
   test('reads at the latest block by default', () => {

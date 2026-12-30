@@ -26,7 +26,7 @@ The on-chain ABIs come from the small hand-written files in [`workflows/shared/o
 }
 ```
 
-Hubs and assets are not configured here. The hubs of a network come from the address book, through `hubsFor` in [`shared/offchain/addresses.ts`](../../shared/offchain/addresses.ts) (the three Ethereum v4 hubs today), with one cron trigger per hub; the assets are every asset id of the hub. Which of them mint is decided on-chain, by the thresholds set on the minter.
+Hubs and assets are not configured here. The hubs of a network come from the address book, through `hubsFor` in [`shared/offchain/addresses.ts`](../../shared/offchain/addresses.ts), with one cron trigger per hub; the assets are every asset id of the hub. Which of them mint is decided on-chain, by the thresholds set on the minter.
 
 ## Local commands
 

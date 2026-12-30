@@ -5,7 +5,8 @@ import {IAaveCREReceiver} from './IAaveCREReceiver.sol';
 
 /// @title IWorkflowsBase
 /// @author TokenLogic
-/// @notice Interface of the base contract of every Aave CRE robot, with a global automation pause.
+/// @notice Interface of the base contract of the Aave CRE robots the forwarder calls directly, with
+/// a global automation pause.
 /// @dev While the automation is paused `checkUpkeep` reports no upkeep and `onReport` reverts.
 interface IWorkflowsBase is IAaveCREReceiver {
   /// @notice Emitted when the automation is paused or unpaused.

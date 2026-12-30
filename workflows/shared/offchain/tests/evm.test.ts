@@ -62,6 +62,26 @@ describe('read', () => {
     });
     expect(balance).toBe(42n);
   });
+
+  test('reads at the last finalized block when asked', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    evmMock.callContract = (req) => {
+      // The SDK tags the last finalized block as -3.
+      expect(protoBigIntToBigint(req.blockNumber!)).toBe(-3n);
+      return {
+        data: hexToBytes(encodeFunctionResult({abi: ABI, functionName: 'balanceOf', result: 42n})),
+      };
+    };
+
+    const balance = read(newTestRuntime(), evmClient(), {
+      abi: ABI,
+      address: TOKEN,
+      functionName: 'balanceOf',
+      args: [HOLDER],
+      blockNumber: 'finalized',
+    });
+    expect(balance).toBe(42n);
+  });
 });
 
 describe('finalizedBlock', () => {
