@@ -16,9 +16,9 @@ contract FeeSharesMinterForkTest is Test {
   using PercentageMath for uint256;
 
   FeeSharesMinter internal minter;
-  address internal owner = makeAddr('fork-owner');
-  address internal guardian = makeAddr('fork-guardian');
-  address internal anyone = makeAddr('fork-anyone');
+  address internal owner = makeAddr('owner');
+  address internal guardian = makeAddr('guardian');
+  address internal anyone = makeAddr('anyone');
 
   IHub internal hub;
   IAccessManagerEnumerable internal accessManager;
@@ -42,7 +42,7 @@ contract FeeSharesMinterForkTest is Test {
   function test_fork_updateFeesToAssetsThreshold_acceptsRealAssetIds() public {
     assertGt(hub.getAssetCount(), 0);
 
-    vm.expectEmit(address(minter));
+    vm.expectEmit(true, true, true, true, address(minter));
     emit IFeeSharesMinter.FeesToAssetsThresholdUpdated(address(hub), 0, 1);
 
     vm.prank(owner);
@@ -55,7 +55,7 @@ contract FeeSharesMinterForkTest is Test {
     minter.updateFeesToAssetsThreshold(address(hub), 0, 1);
     assertEq(minter.getFeesToAssetsThreshold(address(hub), 0), 1);
 
-    vm.expectEmit(address(minter));
+    vm.expectEmit(true, true, true, true, address(minter));
     emit IFeeSharesMinter.FeesToAssetsThresholdUpdated(
       address(hub),
       0,
@@ -116,7 +116,7 @@ contract FeeSharesMinterForkTest is Test {
     uint256 expectedShares = hub.previewAddByAssets(assetId, expectedFees);
     address expectedFeeReceiver = hub.getAssetConfig(assetId).feeReceiver;
 
-    vm.expectEmit(address(hub));
+    vm.expectEmit(true, true, true, true, address(hub));
     emit IHub.MintFeeShares(assetId, expectedFeeReceiver, expectedShares, expectedFees);
 
     vm.prank(anyone);

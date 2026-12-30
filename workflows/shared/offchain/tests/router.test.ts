@@ -7,12 +7,13 @@ import {
   encodeFunctionResult,
   hexToBytes,
   keccak256,
-  parseAbi,
   parseAbiParameters,
   toHex,
   type Hex,
 } from 'viem';
 
+import {IAutomationRouterABI} from '../abi/IAutomationRouter';
+import {IExecutorBaseABI} from '../abi/IExecutorBase';
 import {cronSlot, encodeRouterReport, routeIdOf, submitRoutedReport} from '../router';
 import {
   chainSelectorOf,
@@ -32,23 +33,19 @@ const SLOT = 1_765_000_000n;
 const PAYLOAD = '0xbeef' as Hex;
 const LABEL = 'test';
 
-const ABI = parseAbi([
-  'function ROUTER() view returns (address)',
-  'function FORWARDER() view returns (address)',
-  'function CHAIN_SELECTOR() view returns (uint64)',
-]);
+const ABI = [...IExecutorBaseABI, ...IAutomationRouterABI];
 const ROUTER_REPORT = parseAbiParameters('bytes32, uint64, uint40, bytes');
 
 const evmClient = () => testEvmClient(CHAIN_NAME);
 
-/// Answers the executor's `ROUTER` and the router's `FORWARDER` and `CHAIN_SELECTOR`, and
+/// Answers the executor's `ROUTER` and the router's `forwarder` and `CHAIN_SELECTOR`, and
 /// records which contract each was asked of.
 function mockReads(evmMock: EvmMock): Record<string, Hex> {
   const askedOf: Record<string, Hex> = {};
   evmMock.callContract = (req) => {
     const {functionName} = decodeFunctionData({abi: ABI, data: bytesToHex(req.call!.data)});
     askedOf[functionName] = bytesToHex(req.call!.to);
-    const result = {ROUTER, FORWARDER, CHAIN_SELECTOR}[functionName];
+    const result = {ROUTER, forwarder: FORWARDER, CHAIN_SELECTOR}[functionName];
     return {data: hexToBytes(encodeFunctionResult({abi: ABI, functionName, result} as never))};
   };
   return askedOf;
@@ -97,7 +94,7 @@ describe('submitRoutedReport', () => {
     const {estimates, writes} = mockWrite(evmMock);
 
     expect(submitRoutedReport(newTestRuntime(), evmClient(), route, LABEL)).toBe(TEST_TX_HASH);
-    expect(askedOf).toEqual({ROUTER: EXECUTOR, FORWARDER: ROUTER, CHAIN_SELECTOR: ROUTER});
+    expect(askedOf).toEqual({ROUTER: EXECUTOR, forwarder: ROUTER, CHAIN_SELECTOR: ROUTER});
     expect(estimates).toEqual([
       {
         from: FORWARDER,

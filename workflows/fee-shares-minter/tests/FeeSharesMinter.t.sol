@@ -81,7 +81,7 @@ contract FeeSharesMinterTest is Test {
       bound(minAccruedFeesPercent, 1, PercentageMath.PERCENTAGE_FACTOR)
     );
 
-    vm.expectEmit(address(minter));
+    vm.expectEmit(true, true, true, true, address(minter));
     emit IFeeSharesMinter.FeesToAssetsThresholdUpdated(hub, ASSET_ID, minAccruedFeesPercent);
 
     vm.prank(admin);
@@ -150,7 +150,7 @@ contract FeeSharesMinterTest is Test {
   function test_disableFeeSharesMinting_byOwner() public {
     _setMinPercent(ASSET_ID, HAPPY_THRESHOLD_BPS);
 
-    vm.expectEmit(address(minter));
+    vm.expectEmit(true, true, true, true, address(minter));
     emit IFeeSharesMinter.FeesToAssetsThresholdUpdated(hub, ASSET_ID, minter.DISABLED_THRESHOLD());
 
     vm.prank(admin);
@@ -486,7 +486,7 @@ contract FeeSharesMinterTest is Test {
   function test_updateGuardian_byOwner() public {
     address newGuardian = makeAddr('newGuardian');
 
-    vm.expectEmit(address(minter));
+    vm.expectEmit(true, true, true, true, address(minter));
     emit IWithGuardian.GuardianUpdated(guardian, newGuardian);
 
     vm.prank(admin);
