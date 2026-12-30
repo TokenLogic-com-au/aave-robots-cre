@@ -5,14 +5,18 @@ import {
   bytesToHex,
   decodeFunctionData,
   encodeFunctionResult,
+  erc20Abi,
   hexToBytes,
-  parseAbi,
   parseUnits,
   zeroAddress,
   type Hex,
 } from 'viem';
 
+import {IAutomationRouterABI} from '../../shared/offchain/abi/IAutomationRouter';
+import {IExecutorBaseABI} from '../../shared/offchain/abi/IExecutorBase';
 import {ISGhoTopUpExecutorABI} from '../../shared/offchain/abi/ISGhoTopUpExecutor';
+import {IsGhoABI} from '../../shared/offchain/abi/IsGho';
+import {IsGhoStewardABI} from '../../shared/offchain/abi/IsGhoSteward';
 import {encodeRouterReport} from '../../shared/offchain/router';
 import {
   chainSelectorOf,
@@ -30,19 +34,22 @@ const EXECUTOR = '0x1111111111111111111111111111111111111111' as Hex;
 const ROUTER = '0x2222222222222222222222222222222222222222' as Hex;
 const FORWARDER = '0x3333333333333333333333333333333333333333' as Hex;
 const A_TOKEN = '0x18eFE565A5373f430e2F809b97De30335B3ad96A' as Hex;
+const STEWARD = '0x4444444444444444444444444444444444444444' as Hex;
+const SGHO = '0x5555555555555555555555555555555555555555' as Hex;
+const GHO = '0x6666666666666666666666666666666666666666' as Hex;
 const FINALIZED_BLOCK = 26_640_000n;
 const SLOT = 1_765_000_000n;
 const PAYLOAD = {scheduledExecutionTime: {seconds: SLOT, nanos: 0}};
 const NETWORK = {chainName: CHAIN_NAME, isTestnet: false, receiver: EXECUTOR};
 
-// Every view the workflow calls, on the executor and on the router.
+// Every view the workflow calls.
 const ABI = [
   ...ISGhoTopUpExecutorABI,
-  ...parseAbi([
-    'function ROUTER() view returns (address)',
-    'function forwarder() view returns (address)',
-    'function CHAIN_SELECTOR() view returns (uint64)',
-  ]),
+  ...IExecutorBaseABI,
+  ...IAutomationRouterABI,
+  ...IsGhoABI,
+  ...IsGhoStewardABI,
+  ...erc20Abi,
 ];
 
 // `getTopUp()`: amount, funding type (1 is the aToken) and source.
@@ -67,7 +74,20 @@ function mockChain(evmMock: EvmMock, topUp: TopUp): Call[] {
       functionName,
       blockNumber: req.blockNumber ? protoBigIntToBigint(req.blockNumber) : undefined,
     });
-    const result = {getTopUp: topUp, ROUTER, forwarder: FORWARDER, CHAIN_SELECTOR}[functionName];
+    const results: Record<string, unknown> = {
+      getTopUp: topUp,
+      ROUTER,
+      forwarder: FORWARDER,
+      CHAIN_SELECTOR,
+      STEWARD,
+      SGHO,
+      GHO,
+      paused: true,
+      totalAssets: parseUnits('198349938', 18),
+      balanceOf: parseUnits('198111910', 18),
+      getMaxFundingAmount: parseUnits('100000', 18),
+    };
+    const result = results[functionName];
     if (result === undefined) throw new Error(`unmocked ${functionName}`);
     return {data: hexToBytes(encodeFunctionResult({abi: ABI, functionName, result} as never))};
   };
@@ -78,18 +98,23 @@ const handle = createExecutorHandler(NETWORK);
 const run = (runtime = newTestRuntime()) => handle(runtime as never, PAYLOAD as never);
 
 describe('sgho-top-up workflow', () => {
-  test('logs the top-up and stops when none is due', () => {
+  test('logs the state of sGHO and stops when no top-up is due', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
     const calls = mockChain(evmMock, NOT_DUE);
     const {writes} = mockWrite(evmMock);
 
     const runtime = newTestRuntime();
     expect(run(runtime)).toBe('No top-up due');
-    expect(calls.map((c) => c.functionName)).toEqual(['getTopUp']);
     expect(writes).toEqual([]);
-    expect(
-      runtime.getLogs().find((l) => l.includes(`block=${FINALIZED_BLOCK} topUp=0`)),
-    ).toBeDefined();
+    expect(calls.every((c) => c.blockNumber === FINALIZED_BLOCK)).toBe(true);
+    const byName = Object.fromEntries(calls.map((c) => [c.functionName, c]));
+    expect(byName.paused.to).toBe(SGHO);
+    expect(byName.totalAssets.to).toBe(SGHO);
+    expect(byName.balanceOf.to).toBe(GHO);
+    expect(byName.getMaxFundingAmount.to).toBe(STEWARD);
+    const logs = runtime.getLogs().join();
+    expect(logs).toContain(`block=${FINALIZED_BLOCK} topUp=0`);
+    expect(logs).toContain('paused=true owed=198349938 held=198111910 maxFunding=100000');
   });
 
   test('fails the run without writing when no Collector source covers the top-up', () => {

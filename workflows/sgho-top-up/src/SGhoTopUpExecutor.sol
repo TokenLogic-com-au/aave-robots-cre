@@ -122,7 +122,7 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
       IsGhoSteward(STEWARD).fundSGho(amount);
     } else if (fundingType == FundingType.A_TOKEN) {
       IsGhoSteward(STEWARD).fundSGhoFromAToken(source, amount);
-    } else {
+    } else if (fundingType == FundingType.VAULT) {
       IsGhoSteward(STEWARD).fundSGhoFromVault(source, amount);
     }
   }

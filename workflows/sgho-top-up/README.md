@@ -2,8 +2,9 @@
 
 CRE job that tops sGHO up to what it owes depositors plus seven days of yield. It funds the gap
 four days after the last funding, or earlier if sGHO holds less than two days of yield, from the
-Collector through the sGhoSteward funding functions ([gho-origin #68](https://github.com/aave-dao/gho-origin/pull/68)). The GHO goes from
-the Collector to sGHO in one transaction; nothing in the job holds it.
+Collector through the sGhoSteward funding functions
+([gho-origin #68](https://github.com/aave-dao/gho-origin/pull/68)). The GHO goes from the Collector
+to sGHO in one transaction; nothing in the job holds it.
 
 The funding functions need `FUNDING_MANAGER_ROLE`, so the job goes through the
 [`AutomationRouter`](../automation-router): workflow → forwarder → router → `SGhoTopUpExecutor` →
@@ -75,8 +76,10 @@ computes, which reverts unless one is due. Each top-up is at most the steward's
 ### Configuration
 
 Everything is immutable: `ROUTER`, `STEWARD` (sGHO, GHO and the Collector are read from it),
-`BUFFER_DAYS` (7, above `MIN_BUFFER_DAYS` = 2 and at most `MAX_BUFFER_DAYS` = 7), `FUNDING_A_TOKEN` and `FUNDING_VAULT` (both required: the constructor checks that the aToken is the GHO aToken of its pool and that the vault is a GHO vault other than sGHO). Changing any of them takes a new executor, granted the role and set on the
-route.
+`BUFFER_DAYS` (7, above `MIN_BUFFER_DAYS` = 2 and at most `MAX_BUFFER_DAYS` = 7),
+`FUNDING_A_TOKEN` and `FUNDING_VAULT` (both required: the constructor checks that the aToken is the
+GHO aToken of its pool and that the vault is a GHO vault other than sGHO). Changing any of them
+takes a new executor, granted the role and set on the route.
 
 To stop the job, revoke `FUNDING_MANAGER_ROLE` from the executor, pause the route on the router
 (owner or guardian), or pause the workflow.
@@ -89,8 +92,11 @@ on Ethereum, so a regular funding lands about four days and six hours after the 
 The steward's maximum is 100,000 GHO per funding. With 205M GHO owed at 4.41% (2026-12-30), a day
 of yield is about 24,750 GHO, so by then the gap is about 105,000. A larger gap is funded up to
 the maximum and the rest is left for the next funding, which comes early if sGHO drops below two
-days of yield. Fundings can then be 30 hours apart (the steward's one-day delay plus the next check),
-so the maximum covers up to about 80,000 GHO of yield a day.
+days of yield. At this size nearly every funding is capped, so sGHO holds between about two and
+six days of yield and does not get back to seven.
+
+Early fundings can be 30 hours apart (the steward's one-day delay plus the next check), so the
+maximum covers up to about 80,000 GHO of yield a day.
 
 ## Networks
 
@@ -103,8 +109,8 @@ As of 2026-12-30:
 
 1. The `AutomationRouter` on Ethereum is not deployed; set `ROUTER` in the deploy script once it
    is.
-2. Governance grants the executor `FUNDING_MANAGER_ROLE` on the steward, and sets the route on the router once the workflow is
-   registered:
+2. Governance grants the executor `FUNDING_MANAGER_ROLE` on the steward, and sets the route on the
+   router once the workflow is registered:
 
 | `setRoute` argument | Value                                                                        |
 | ------------------- | ---------------------------------------------------------------------------- |
@@ -126,8 +132,8 @@ make test-offchain-sgho-top-up                                                  
 
 The fork test checks `getTopUp` against the formula on live sGHO, the fallback to the aToken
 when the Collector's plain GHO falls short, a report delivered through the router with
-production metadata, and that top-ups come every four days, or earlier and capped at the steward's maximum
-when sGHO runs low.
+production metadata, and that top-ups come every four days, or earlier and capped at the
+steward's maximum when sGHO runs low.
 
 ## Deploying
 
@@ -136,6 +142,7 @@ make deploy-sgho-top-up env=Mainnet dry=1   # simulate
 make deploy-sgho-top-up env=Mainnet         # broadcast + verify
 ```
 
-The script sets the router, the steward, seven buffer days, the Prime GHO aToken as the first fallback source and the
-GHO TokenizationSpoke of Aave V4 as the second. The Collector holds no shares of that vault yet, so it is skipped until it does. After deploying, paste the executor address
-into `receiver` in `offchain/config.production.json`.
+The script sets the router, the steward, seven buffer days, the Prime GHO aToken as the first
+fallback source and the GHO TokenizationSpoke of Aave V4 as the second. The Collector holds no
+shares of that vault yet, so it is skipped until it does. After deploying, paste the executor
+address into `receiver` in `offchain/config.production.json`.

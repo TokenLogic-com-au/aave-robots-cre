@@ -22,6 +22,7 @@ import {DeploySGhoTopUpExecutor} from '../scripts/DeploySGhoTopUpExecutor.s.sol'
 contract SGhoTopUpExecutorFork is Test {
   uint256 internal constant FORK_BLOCK = 26743700;
   uint40 internal constant MAX_REPORT_AGE = 1 hours;
+  uint256 internal constant FINALITY_LAG = 15 minutes;
 
   bytes32 internal constant ROUTE_ID = keccak256('sgho-top-up');
   bytes32 internal constant WORKFLOW_ID = keccak256('sgho-top-up workflow');
@@ -169,16 +170,18 @@ contract SGhoTopUpExecutorFork is Test {
     assertEq(IERC20(GHO).balanceOf(SGHO), held + amount, 'sGHO balance');
   }
 
-  /// Six-hourly runs at the live size and rate never leave sGHO short of what it owes.
+  /// Six-hourly runs at the live size and rate, decided at a block finalized 15 minutes before,
+  /// never leave sGHO short of what it owes.
   function test_topUp_keepsSGhoCovered_overAMonth() public {
     uint256 fundings;
     for (uint256 i = 0; i < 30 * 4; i++) {
       (uint256 amount, , ) = executor.getTopUp();
+      vm.warp(block.timestamp + FINALITY_LAG);
       if (amount != 0) {
         _deliver();
         fundings++;
       }
-      vm.warp(block.timestamp + 6 hours);
+      vm.warp(block.timestamp + 6 hours - FINALITY_LAG);
       assertGe(IERC20(GHO).balanceOf(SGHO), IsGho(SGHO).totalAssets(), 'sGHO short of GHO');
     }
     assertGe(fundings, 7, 'too few fundings');

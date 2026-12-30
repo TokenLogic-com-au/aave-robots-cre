@@ -4,8 +4,9 @@ Off-chain CRE workflow driving [`SGhoTopUpExecutor`](../src/SGhoTopUpExecutor.so
 [`AutomationRouter`](../../automation-router). Every six hours it:
 
 1. Reads the last finalized block.
-2. At that block, reads the executor's `getTopUp()` and logs the amount and the source. Stops if
-   the amount is zero: no top-up is due.
+2. At that block, reads the executor's `getTopUp()` and logs the amount and the source. If the
+   amount is zero, no top-up is due: logs whether sGHO is paused, what it owes and holds and the
+   steward's maximum, and stops.
 3. Fails the run if a top-up is due and no Collector source covers it, so that it is noticed.
 4. Sends a report with an empty payload through the router with the shared `submitRoutedReport`,
    with `routeId = keccak256("sgho-top-up")` and the trigger's cron slot. It reads the router from
