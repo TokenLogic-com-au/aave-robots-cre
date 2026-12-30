@@ -1,20 +1,16 @@
 import {describe, expect} from 'bun:test';
-import {TxStatus, getNetwork} from '@chainlink/cre-sdk';
 import {EvmMock, newTestRuntime, test} from '@chainlink/cre-sdk/test';
-import {
-  encodeAbiParameters,
-  encodeEventTopics,
-  hexToBytes,
-  parseAbiParameters,
-  type Hex,
-} from 'viem';
+import {encodeAbiParameters, encodeEventTopics, parseAbiParameters, type Hex} from 'viem';
 
 import {IHubABI} from '../../shared/offchain/abi/IHub';
 import {MAX_WRITE_GAS} from '../../shared/offchain/constants';
 import {
+  chainSelectorOf,
   dispatchCallContract,
   mockLog,
   mockReceipt,
+  mockWrite,
+  TEST_TX_HASH as TX_HASH,
   robotErrorOf,
   type HubAssetPair,
 } from '../../shared/offchain/testing/mocks';
@@ -22,16 +18,11 @@ import {AaveV4Ethereum, hubsFor} from '../../shared/offchain/addresses';
 import {createTargetHandler, initWorkflow} from './workflow';
 
 const CHAIN_NAME = 'ethereum-mainnet';
-const CHAIN_SELECTOR = getNetwork({
-  chainFamily: 'evm',
-  chainSelectorName: CHAIN_NAME,
-  isTestnet: false,
-})!.chainSelector.selector;
+const CHAIN_SELECTOR = chainSelectorOf(CHAIN_NAME);
 
 const MINTER = '0x1111111111111111111111111111111111111111' as Hex;
 const HUB = '0x2222222222222222222222222222222222222222' as Hex;
 const FEE_RECEIVER = '0x3333333333333333333333333333333333333333' as Hex;
-const TX_HASH = ('0xab' + 'cd'.repeat(31)) as Hex;
 
 const TARGET = {minter: MINTER, hub: HUB};
 const NETWORK = {chainName: CHAIN_NAME, isTestnet: false, minter: MINTER};
@@ -99,17 +90,13 @@ describe('fee-shares-minter workflow', () => {
       getAssetCount: () => 2n,
       checkUpkeep: (pairs) => ({upkeepNeeded: true, mintable: pairs}),
     });
-    let written = false;
+    const {writes} = mockWrite(evmMock);
     evmMock.estimateGas = () => {
       throw new Error('reverted');
     };
-    evmMock.writeReport = () => {
-      written = true;
-      return {txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)};
-    };
 
     expect(robotErrorOf(() => handle(makeRuntime() as never)).code).toBe('ESTIMATE_REVERTED');
-    expect(written).toBe(false);
+    expect(writes).toEqual([]);
   });
 
   test('throws for an unknown network', () => {
@@ -123,16 +110,11 @@ describe('fee-shares-minter workflow', () => {
       getAssetCount: () => 1n,
       checkUpkeep: (pairs) => ({upkeepNeeded: true, mintable: pairs}),
     });
-    evmMock.estimateGas = () => ({gas: MAX_WRITE_GAS});
-    let written = false;
-    evmMock.writeReport = () => {
-      written = true;
-      return {txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)};
-    };
+    const {writes} = mockWrite(evmMock, {gas: MAX_WRITE_GAS});
     evmMock.getTransactionReceipt = () => ({receipt: mockReceipt({txHash: TX_HASH})});
 
     handle(makeRuntime() as never);
-    expect(written).toBe(true);
+    expect(writes).toHaveLength(1);
   });
 
   test('submits one batched tx and parses MintFeeShares for every mintable asset', () => {
@@ -141,8 +123,7 @@ describe('fee-shares-minter workflow', () => {
       getAssetCount: () => 2n,
       checkUpkeep: (pairs) => ({upkeepNeeded: true, mintable: pairs}),
     });
-    evmMock.estimateGas = () => ({gas: 100_000n});
-    evmMock.writeReport = () => ({txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)});
+    mockWrite(evmMock);
     evmMock.getTransactionReceipt = () => ({
       receipt: mockReceipt({
         txHash: TX_HASH,
@@ -168,8 +149,7 @@ describe('fee-shares-minter workflow', () => {
         mintable: pairs.filter((p) => p.assetId !== 1n),
       }),
     });
-    evmMock.estimateGas = () => ({gas: 100_000n});
-    evmMock.writeReport = () => ({txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)});
+    mockWrite(evmMock);
     evmMock.getTransactionReceipt = () => ({
       receipt: mockReceipt({
         txHash: TX_HASH,
@@ -188,8 +168,7 @@ describe('fee-shares-minter workflow', () => {
       getAssetCount: () => 1n,
       checkUpkeep: (pairs) => ({upkeepNeeded: true, mintable: pairs}),
     });
-    evmMock.estimateGas = () => ({gas: 100_000n});
-    evmMock.writeReport = () => ({txStatus: TxStatus.SUCCESS, txHash: hexToBytes(TX_HASH)});
+    mockWrite(evmMock);
     evmMock.getTransactionReceipt = () => ({receipt: mockReceipt({txHash: TX_HASH})});
 
     const runtime = makeRuntime();

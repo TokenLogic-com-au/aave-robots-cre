@@ -15,8 +15,8 @@ import {IWorkflowsBase} from './IWorkflowsBase.sol';
 
 /// @title WorkflowsBase
 /// @author TokenLogic
-/// @notice Base contract of every Aave CRE robot: owner / guardian access control, token
-/// rescue by the owner, ERC165 and the global automation pause.
+/// @notice Base contract of the Aave CRE robots the forwarder calls directly: owner / guardian
+/// access control, token rescue by the owner, ERC165 and the global automation pause.
 /// @dev Robots implement `_onReport` and `_checkUpkeep`. The pause is applied here rather
 /// than by each robot so that none can forget it.
 abstract contract WorkflowsBase is IWorkflowsBase, OwnableWithGuardian, Rescuable {

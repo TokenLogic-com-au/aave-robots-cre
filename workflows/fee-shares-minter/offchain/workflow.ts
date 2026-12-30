@@ -1,15 +1,13 @@
-import {bytesToHex, cre, encodeCallMsg, handler, type Runtime} from '@chainlink/cre-sdk';
+import {bytesToHex, cre, handler, type Runtime} from '@chainlink/cre-sdk';
 import {
   decodeAbiParameters,
   decodeEventLog,
-  decodeFunctionResult,
   encodeAbiParameters,
-  encodeFunctionData,
   parseAbiParameters,
-  zeroAddress,
   type Hex,
 } from 'viem';
 import {shouldSubmit, submitReport, type EvmClient} from '../../shared/offchain/checkUpkeep';
+import {read} from '../../shared/offchain/evm';
 import {IHubABI} from '../../shared/offchain/abi/IHub';
 import {hubsFor} from '../../shared/offchain/addresses';
 import {createNetworkHandler} from '../../shared/offchain/network';
@@ -37,20 +35,6 @@ function encodePairs(pairs: HubAssetPair[]): Hex {
 function decodePairs(data: Hex): HubAssetPair[] {
   const [pairs] = decodeAbiParameters(ASSET_REF_ARRAY_TYPE, data);
   return pairs as unknown as HubAssetPair[];
-}
-
-function readAssetCount(runtime: Runtime<Config>, evmClient: EvmClient, hub: string): bigint {
-  const calldata = encodeFunctionData({abi: IHubABI, functionName: 'getAssetCount', args: []});
-  const reply = evmClient
-    .callContract(runtime, {
-      call: encodeCallMsg({from: zeroAddress, to: hub as Hex, data: calldata}),
-    })
-    .result();
-  return decodeFunctionResult({
-    abi: IHubABI,
-    functionName: 'getAssetCount',
-    data: bytesToHex(reply.data),
-  }) as bigint;
 }
 
 function findMintFeeSharesEvents(
@@ -93,7 +77,11 @@ export function runForTarget(
   const label = `${network.chainName}:${target.hub}`;
   runtime.log(`[${label}] tick (minter=${target.minter})`);
 
-  const assetCount = readAssetCount(runtime, evmClient, target.hub);
+  const assetCount = read(runtime, evmClient, {
+    abi: IHubABI,
+    address: target.hub as Hex,
+    functionName: 'getAssetCount',
+  });
   runtime.log(`[${label}] assetCount=${assetCount}`);
   if (assetCount === 0n) {
     return {minted: 0, skipped: 0, assetCount};
@@ -135,15 +123,13 @@ export function runForTarget(
   return {minted, skipped: Number(assetCount) - minted, assetCount};
 }
 
-export const createTargetHandler = (network: NetworkConfig, target: Target) =>
-  createNetworkHandler<Config>(
-    network,
-    `${network.chainName}:${target.hub}`,
-    (runtime, evmClient) => {
-      const res = runForTarget(runtime, evmClient, network, target);
-      return `evaluated ${res.assetCount} assets, minted ${res.minted}, skipped ${res.skipped}`;
-    },
-  );
+export const createTargetHandler = (network: NetworkConfig, target: Target) => {
+  const label = `${network.chainName}:${target.hub}`;
+  return createNetworkHandler<Config>(network, label, (runtime, evmClient) => {
+    const res = runForTarget(runtime, evmClient, network, target);
+    return `evaluated ${res.assetCount} assets, minted ${res.minted}, skipped ${res.skipped}`;
+  });
+};
 
 export const initWorkflow = (config: Config) => {
   const cron = new cre.capabilities.CronCapability();
