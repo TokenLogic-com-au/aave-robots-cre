@@ -4,6 +4,7 @@ import {
   cre,
   encodeCallMsg,
   hexToBase64,
+  LAST_FINALIZED_BLOCK_NUMBER,
   TxStatus,
   type Runtime,
 } from '@chainlink/cre-sdk';
@@ -11,6 +12,7 @@ import {EVM_PB} from '@chainlink/cre-sdk/pb';
 import {decodeFunctionResult, encodeFunctionData, zeroAddress, type Hex} from 'viem';
 
 import {IAaveCREReceiverABI} from './abi/IAaveCREReceiver';
+import {RobotError} from './errors';
 import {maxWriteGas} from './network';
 import {
   CALL_GAS_DENOMINATOR,
@@ -33,16 +35,21 @@ export type SubmitOptions = {
 const FORWARDER_METADATA_START = 45;
 const FORWARDER_METADATA_END = 109;
 
-/// Calls `checkUpkeep(checkData)` on the robot, at `blockNumber` if given (latest block
-/// otherwise). Returns `performData` if the robot wants `onReport` submitted this tick, or
-/// `null` if not. Throws if the call fails or returns no data.
+/// Block a read runs at: a block number, or `'finalized'` for the last finalized block.
+export type ReadBlock = bigint | 'finalized';
+
+/// Calls `checkUpkeep(checkData)` on the robot, at `block` if given (latest block otherwise).
+/// Returns `performData` if the robot wants `onReport` submitted this tick, or `null` if not.
+/// Throws a `CHECK_UPKEEP_FAILED` `RobotError` if the call fails or returns no data.
+/// `onReport` is always estimated on the latest block: a robot read at `'finalized'` keeps
+/// reporting upkeep until its last action is finalized, so a run in between fails the estimate.
 export function shouldSubmit<TConfig>(
   runtime: Runtime<TConfig>,
   evmClient: EvmClient,
   robotAddress: string,
   checkData: Hex,
   label: string,
-  blockNumber?: bigint,
+  block?: ReadBlock,
 ): Hex | null {
   const calldata = encodeFunctionData({
     abi: IAaveCREReceiverABI,
@@ -54,14 +61,21 @@ export function shouldSubmit<TConfig>(
     const call = evmClient
       .callContract(runtime, {
         call: encodeCallMsg({from: zeroAddress, to: robotAddress as Hex, data: calldata}),
-        ...(blockNumber === undefined ? {} : {blockNumber: bigintToProtoBigInt(blockNumber)}),
+        ...(block === undefined
+          ? {}
+          : {
+              blockNumber:
+                block === 'finalized' ? LAST_FINALIZED_BLOCK_NUMBER : bigintToProtoBigInt(block),
+            }),
       })
       .result();
     data = bytesToHex(call.data);
   } catch (e) {
-    throw new Error(`[${label}] checkUpkeep call failed: ${e}`);
+    throw new RobotError('CHECK_UPKEEP_FAILED', label, `checkUpkeep call failed: ${e}`);
   }
-  if (data === '0x') throw new Error(`[${label}] checkUpkeep returned no data`);
+  if (data === '0x') {
+    throw new RobotError('CHECK_UPKEEP_FAILED', label, 'checkUpkeep returned no data');
+  }
 
   const [upkeepNeeded, performData] = decodeFunctionResult({
     abi: IAaveCREReceiverABI,
@@ -73,7 +87,7 @@ export function shouldSubmit<TConfig>(
 }
 
 /// Estimates `onReport(metadata, performData)` on the robot as `from` would call it.
-/// Returns the gas; throws if the call would revert.
+/// Returns the gas; throws an `ESTIMATE_REVERTED` `RobotError` if the call would revert.
 export function estimateOnReport<TConfig>(
   runtime: Runtime<TConfig>,
   evmClient: EvmClient,
@@ -94,7 +108,7 @@ export function estimateOnReport<TConfig>(
     runtime.log(`[${label}] estimateGas(onReport) = ${gas}`);
     return gas;
   } catch (e) {
-    throw new Error(`[${label}] onReport estimate failed: ${e}`);
+    throw new RobotError('ESTIMATE_REVERTED', label, `onReport estimate failed: ${e}`);
   }
 }
 
@@ -114,8 +128,9 @@ export function fitsWriteQuota(estimate: bigint, gasLimit: bigint = MAX_WRITE_GA
 /// nothing is written if `onReport` would revert or not fit `gasLimit` (the chain's CRE quota by
 /// default). The write sends no `gasConfig` unless `gasLimit` is given, so the DON applies its
 /// default, which is the quota; requesting exactly Ethereum's per-transaction cap explicitly can be
-/// rejected. Returns the tx hash; throws if nothing was written, if the tx failed or if `onReport`
-/// reverted inside it.
+/// rejected. Returns the tx hash; throws a `RobotError` if nothing was written (`ESTIMATE_REVERTED`,
+/// `EXCEEDS_WRITE_QUOTA`), if the tx failed (`WRITE_FAILED`) or if `onReport` reverted inside it
+/// (`REPORT_REVERTED`).
 export function submitReport<TConfig>(
   runtime: Runtime<TConfig>,
   evmClient: EvmClient,
@@ -142,8 +157,10 @@ export function submitReport<TConfig>(
   });
   const maxGas = gasLimit ?? maxWriteGas(evmClient);
   if (!fitsWriteQuota(estimate, maxGas)) {
-    throw new Error(
-      `[${label}] estimate ${estimate} (${requiredWriteGas(estimate)} with forwarder overhead) exceeds max write gas ${maxGas}`,
+    throw new RobotError(
+      'EXCEEDS_WRITE_QUOTA',
+      label,
+      `estimate ${estimate} (${requiredWriteGas(estimate)} with forwarder overhead) exceeds max write gas ${maxGas}`,
     );
   }
 
@@ -156,19 +173,21 @@ export function submitReport<TConfig>(
     .result();
 
   if (writeResult.txStatus !== TxStatus.SUCCESS) {
-    throw new Error(
-      `[${label}] writeReport status=${writeResult.txStatus} err=${writeResult.errorMessage ?? ''}`,
+    throw new RobotError(
+      'WRITE_FAILED',
+      label,
+      `writeReport status=${writeResult.txStatus} err=${writeResult.errorMessage ?? ''}`,
     );
   }
   if (!writeResult.txHash || writeResult.txHash.length === 0) {
-    throw new Error(`[${label}] writeReport returned SUCCESS but no txHash`);
+    throw new RobotError('WRITE_FAILED', label, 'writeReport returned SUCCESS but no txHash');
   }
   const txHash = bytesToHex(writeResult.txHash);
   // The forwarder tx succeeds even when `onReport` reverts inside it.
   if (
     writeResult.receiverContractExecutionStatus === EVM_PB.ReceiverContractExecutionStatus.REVERTED
   ) {
-    throw new Error(`[${label}] onReport reverted in tx ${txHash}`);
+    throw new RobotError('REPORT_REVERTED', label, `onReport reverted in tx ${txHash}`);
   }
   return txHash;
 }

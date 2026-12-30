@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {Test} from 'forge-std/Test.sol';
 
@@ -47,17 +47,19 @@ contract GasCappedWorkflowsBaseTest is Test {
   }
 
   function test_constructor_emitsEvents() public {
-    vm.expectEmit(true, true, true, true);
+    address deployed = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+    vm.expectEmit(true, true, true, true, deployed);
     emit IGasCappedWorkflowsBase.GasPriceOracleSet(oracle, MAX_AGE);
-    vm.expectEmit(true, true, true, true);
+    vm.expectEmit(true, true, true, true, deployed);
     emit IGasCappedWorkflowsBase.MaxGasPriceSet(MAX_GAS_PRICE);
     new MockGasCappedRobot(oracle, MAX_GAS_PRICE, MAX_AGE, owner, guardian);
   }
 
   function test_constructor_withoutOracle_emitsEvents() public {
-    vm.expectEmit(true, true, true, true);
+    address deployed = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+    vm.expectEmit(true, true, true, true, deployed);
     emit IGasCappedWorkflowsBase.GasPriceOracleSet(address(0), 0);
-    vm.expectEmit(true, true, true, true);
+    vm.expectEmit(true, true, true, true, deployed);
     emit IGasCappedWorkflowsBase.MaxGasPriceSet(0);
     new MockGasCappedRobot(address(0), 0, 0, owner, guardian);
   }
@@ -130,17 +132,23 @@ contract GasCappedWorkflowsBaseTest is Test {
     _mockGasPrice(answer, block.timestamp - age);
     assertEq(
       robot.isGasPriceInRange(),
-      age <= MAX_AGE && answer >= 0 && uint256(answer) <= MAX_GAS_PRICE,
+      age > MAX_AGE || (answer >= 0 && uint256(answer) <= MAX_GAS_PRICE),
       'range mismatch'
     );
   }
 
-  function test_isGasPriceInRange_untilMaxAge() public {
-    _mockGasPrice(10 gwei, block.timestamp - MAX_AGE);
-    assertTrue(robot.isGasPriceInRange(), 'answer at max age should be used');
+  function test_isGasPriceInRange_ignoresStaleAnswer() public {
+    _mockGasPrice(int256(MAX_GAS_PRICE + 1), block.timestamp - MAX_AGE);
+    assertFalse(robot.isGasPriceInRange(), 'answer at max age should be used');
 
-    _mockGasPrice(10 gwei, block.timestamp - MAX_AGE - 1);
-    assertFalse(robot.isGasPriceInRange(), 'answer past max age should be stale');
+    _mockGasPrice(int256(MAX_GAS_PRICE + 1), block.timestamp - MAX_AGE - 1);
+    assertTrue(robot.isGasPriceInRange(), 'answer past max age should be ignored');
+  }
+
+  function test_fuzz_isGasPriceInRange_usesAnswerAheadOfBlock(uint256 ahead) public {
+    ahead = bound(ahead, 1, 365 days);
+    _mockGasPrice(int256(MAX_GAS_PRICE + 1), block.timestamp + ahead);
+    assertFalse(robot.isGasPriceInRange(), 'answer ahead of the block should be used');
   }
 
   function test_fuzz_checkUpkeep_respectsGasPriceCap(uint256 gasPrice) public {
@@ -150,9 +158,15 @@ contract GasCappedWorkflowsBaseTest is Test {
     assertEq(needed, gasPrice <= MAX_GAS_PRICE, 'upkeep should follow the cap');
   }
 
-  function test_checkUpkeep_returnsFalse_whenDisabled_withoutReadingOracle() public {
+  function test_checkUpkeep_ignoresCap_whenAnswerIsStale() public {
+    _mockGasPrice(int256(MAX_GAS_PRICE + 1), block.timestamp - MAX_AGE - 1);
+    (bool needed, ) = robot.checkUpkeep('');
+    assertTrue(needed, 'stale answer should not cap the robot');
+  }
+
+  function test_checkUpkeep_returnsFalse_whenPaused_withoutReadingOracle() public {
     vm.prank(guardian);
-    robot.disableAutomation();
+    robot.pauseAutomation();
     vm.mockCallRevert(
       oracle,
       abi.encodeWithSelector(AggregatorInterface.latestRoundData.selector),
@@ -170,15 +184,16 @@ contract GasCappedWorkflowsBaseTest is Test {
     robot.onReport('', hex'01');
   }
 
-  function test_onReport_revertsWith_AutomationIsDisabled() public {
+  function test_onReport_revertsWith_AutomationIsPaused() public {
     vm.prank(guardian);
-    robot.disableAutomation();
-    vm.expectRevert(IWorkflowsBase.AutomationIsDisabled.selector);
+    robot.pauseAutomation();
+    vm.expectRevert(IWorkflowsBase.AutomationIsPaused.selector);
     robot.onReport('', hex'01');
   }
 
   function _setMaxGasPriceAs(address caller, uint256 maxGasPrice) internal {
-    vm.assume(maxGasPrice != 0 && maxGasPrice != MAX_GAS_PRICE);
+    maxGasPrice = bound(maxGasPrice, 1, type(uint256).max);
+    vm.assume(maxGasPrice != MAX_GAS_PRICE);
     vm.expectEmit(true, true, true, true, address(robot));
     emit IGasCappedWorkflowsBase.MaxGasPriceSet(maxGasPrice);
     vm.prank(caller);

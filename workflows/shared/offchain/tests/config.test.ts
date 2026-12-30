@@ -56,6 +56,10 @@ describe('networkSchema', () => {
       false,
     );
   });
+
+  test('rejects an empty chain name', () => {
+    expect(networkSchema.safeParse({chainName: '', receiver: ''}).success).toBe(false);
+  });
 });
 
 describe('createConfigSchema', () => {

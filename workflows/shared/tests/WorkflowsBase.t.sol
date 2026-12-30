@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {Test} from 'forge-std/Test.sol';
 
 import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
 import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
 import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
-import {IRescuable} from 'aave-v4/interfaces/IRescuable.sol';
+import {IRescuable} from 'solidity-utils/contracts/utils/interfaces/IRescuable.sol';
+import {IRescuableBase} from 'solidity-utils/contracts/utils/interfaces/IRescuableBase.sol';
 
 import {IReceiver} from 'aave-cre/IReceiver.sol';
 import {IAaveCREReceiver} from 'aave-cre/IAaveCREReceiver.sol';
@@ -29,8 +30,8 @@ contract WorkflowsBaseTest is Test {
   function test_constructor_setsState() public view {
     assertEq(robot.owner(), owner, 'owner mismatch');
     assertEq(robot.guardian(), guardian, 'guardian mismatch');
-    assertEq(robot.rescueGuardian(), owner, 'rescue guardian should be the owner');
-    assertFalse(robot.isDisabled(), 'should start enabled');
+    assertEq(robot.whoCanRescue(), owner, 'owner should rescue');
+    assertFalse(robot.isAutomationPaused(), 'should start unpaused');
   }
 
   function test_supportsInterface() public view {
@@ -39,6 +40,7 @@ contract WorkflowsBaseTest is Test {
     assertTrue(robot.supportsInterface(type(IWorkflowsBase).interfaceId), 'IWorkflowsBase');
     assertTrue(robot.supportsInterface(type(IWithGuardian).interfaceId), 'IWithGuardian');
     assertTrue(robot.supportsInterface(type(IRescuable).interfaceId), 'IRescuable');
+    assertTrue(robot.supportsInterface(type(IRescuableBase).interfaceId), 'IRescuableBase');
     assertTrue(robot.supportsInterface(type(IERC165).interfaceId), 'IERC165');
     assertFalse(robot.supportsInterface(0xffffffff), 'invalid interface id');
   }
@@ -56,102 +58,116 @@ contract WorkflowsBaseTest is Test {
     assertEq(performData, hex'beef', 'performData mismatch');
   }
 
-  function test_disableAutomation_byOwner() public {
-    _disableAutomationAs(owner);
+  function test_pauseAutomation_byOwner() public {
+    _pauseAutomationAs(owner);
   }
 
-  function test_disableAutomation_byGuardian() public {
-    _disableAutomationAs(guardian);
+  function test_pauseAutomation_byGuardian() public {
+    _pauseAutomationAs(guardian);
   }
 
-  function test_disableAutomation_revertsWith_OnlyGuardianOrOwnerInvalidCaller() public {
+  function test_pauseAutomation_revertsWith_OnlyGuardianOrOwnerInvalidCaller() public {
     vm.expectRevert(
       abi.encodeWithSelector(IWithGuardian.OnlyGuardianOrOwnerInvalidCaller.selector, anyone)
     );
     vm.prank(anyone);
-    robot.disableAutomation();
+    robot.pauseAutomation();
   }
 
-  function test_disableAutomation_revertsWith_StateUnchanged() public {
-    _disable();
-    vm.expectRevert(IWorkflowsBase.StateUnchanged.selector);
+  function test_pauseAutomation_revertsWith_AutomationStateUnchanged() public {
+    _pause();
+    vm.expectRevert(IWorkflowsBase.AutomationStateUnchanged.selector);
     vm.prank(guardian);
-    robot.disableAutomation();
+    robot.pauseAutomation();
   }
 
-  function test_enableAutomation_byOwner() public {
-    _disable();
+  function test_unpauseAutomation_byOwner() public {
+    _pause();
     vm.expectEmit(true, true, true, true, address(robot));
-    emit IWorkflowsBase.AutomationDisabled(false);
+    emit IWorkflowsBase.AutomationPaused(false);
     vm.prank(owner);
-    robot.enableAutomation();
+    robot.unpauseAutomation();
 
-    assertFalse(robot.isDisabled(), 'should be enabled');
+    assertFalse(robot.isAutomationPaused(), 'should be unpaused');
   }
 
-  function test_fuzz_enableAutomation_revertsWith_OwnableUnauthorizedAccount(
+  function test_fuzz_unpauseAutomation_revertsWith_OwnableUnauthorizedAccount(
     bool byGuardian
   ) public {
-    _disable();
+    _pause();
     address caller = byGuardian ? guardian : anyone;
     vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, caller));
     vm.prank(caller);
-    robot.enableAutomation();
+    robot.unpauseAutomation();
   }
 
-  function test_enableAutomation_revertsWith_StateUnchanged() public {
-    vm.expectRevert(IWorkflowsBase.StateUnchanged.selector);
+  function test_unpauseAutomation_revertsWith_AutomationStateUnchanged() public {
+    vm.expectRevert(IWorkflowsBase.AutomationStateUnchanged.selector);
     vm.prank(owner);
-    robot.enableAutomation();
+    robot.unpauseAutomation();
   }
 
-  function test_checkUpkeep_returnsFalse_whenDisabled() public {
-    _disable();
+  function test_checkUpkeep_returnsFalse_whenPaused() public {
+    _pause();
     (bool needed, bytes memory performData) = robot.checkUpkeep(hex'beef');
     assertFalse(needed, 'upkeep should not be needed');
     assertEq(performData.length, 0, 'performData should be empty');
   }
 
-  function test_onReport_revertsWith_AutomationIsDisabled() public {
-    _disable();
-    vm.expectRevert(IWorkflowsBase.AutomationIsDisabled.selector);
+  function test_onReport_revertsWith_AutomationIsPaused() public {
+    _pause();
+    vm.expectRevert(IWorkflowsBase.AutomationIsPaused.selector);
     robot.onReport('', hex'bb');
   }
 
-  function test_rescueToken_byOwner() public {
+  function test_emergencyTokenTransfer_byOwner() public {
     MockToken token = new MockToken();
     token.mint(address(robot), 100);
 
+    vm.expectEmit(true, true, true, true, address(robot));
+    emit IRescuableBase.ERC20Rescued(owner, address(token), anyone, 100);
     vm.prank(owner);
-    robot.rescueToken(address(token), anyone, 100);
+    robot.emergencyTokenTransfer(address(token), anyone, 100);
     assertEq(token.balanceOf(anyone), 100, 'tokens not rescued');
   }
 
-  function test_rescueNative_byOwner() public {
+  function test_emergencyEtherTransfer_byOwner() public {
     vm.deal(address(robot), 1 ether);
 
+    vm.expectEmit(true, true, true, true, address(robot));
+    emit IRescuableBase.NativeTokensRescued(owner, anyone, 1 ether);
     vm.prank(owner);
-    robot.rescueNative(anyone, 1 ether);
+    robot.emergencyEtherTransfer(anyone, 1 ether);
     assertEq(anyone.balance, 1 ether, 'native not rescued');
   }
 
-  function test_fuzz_rescueToken_revertsWith_OnlyRescueGuardian(bool byGuardian) public {
+  function test_fuzz_maxRescue_isUnlimited(address token) public view {
+    assertEq(robot.maxRescue(token), type(uint256).max, 'every token should be rescuable');
+  }
+
+  function test_fuzz_emergencyTokenTransfer_revertsWith_OnlyRescueGuardian(bool byGuardian) public {
     vm.expectRevert(IRescuable.OnlyRescueGuardian.selector);
     vm.prank(byGuardian ? guardian : anyone);
-    robot.rescueToken(address(1), anyone, 1);
+    robot.emergencyTokenTransfer(address(1), anyone, 1);
   }
 
-  function _disableAutomationAs(address caller) internal {
+  function test_fuzz_emergencyEtherTransfer_revertsWith_OnlyRescueGuardian(bool byGuardian) public {
+    vm.expectRevert(IRescuable.OnlyRescueGuardian.selector);
+    vm.prank(byGuardian ? guardian : anyone);
+    robot.emergencyEtherTransfer(anyone, 1);
+  }
+
+  function _pauseAutomationAs(address caller) internal {
     vm.expectEmit(true, true, true, true, address(robot));
-    emit IWorkflowsBase.AutomationDisabled(true);
+    emit IWorkflowsBase.AutomationPaused(true);
     vm.prank(caller);
-    robot.disableAutomation();
+    robot.pauseAutomation();
 
-    assertTrue(robot.isDisabled(), 'should be disabled');
+    assertTrue(robot.isAutomationPaused(), 'should be paused');
   }
 
-  function _disable() internal {
+  function _pause() internal {
     vm.prank(guardian);
-    robot.disableAutomation();
+    robot.pauseAutomation();
   }
 }

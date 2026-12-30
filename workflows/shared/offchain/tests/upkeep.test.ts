@@ -1,9 +1,15 @@
 import {describe, expect} from 'bun:test';
-import {TxStatus} from '@chainlink/cre-sdk';
+import {TxStatus, type ProtoBigInt} from '@chainlink/cre-sdk';
 import {EvmMock, newTestRuntime, test} from '@chainlink/cre-sdk/test';
 import {zeroAddress, type Hex} from 'viem';
 
-import {chainSelectorOf, checkUpkeepMock, mockWrite, TEST_TX_HASH} from '../testing/mocks';
+import {
+  chainSelectorOf,
+  checkUpkeepMock,
+  mockWrite,
+  TEST_TX_HASH,
+  type CallContractInput,
+} from '../testing/mocks';
 import type {NetworkConfig} from '../config';
 import {createUpkeepWorkflow} from '../upkeep';
 
@@ -35,6 +41,24 @@ describe('createUpkeepWorkflow', () => {
     expect(run()).toBe('No action needed');
     expect(checkData).toBe('0x');
     expect(writes).toEqual([]);
+  });
+
+  test('calls checkUpkeep at the latest block, or at the last finalized one when configured', () => {
+    const blockNumbers: (ProtoBigInt | undefined)[] = [];
+    EvmMock.testInstance(CHAIN_SELECTOR).callContract = (
+      req: CallContractInput & {blockNumber?: ProtoBigInt},
+    ) => {
+      blockNumbers.push(req.blockNumber);
+      return checkUpkeepMock(false, '0x')(req);
+    };
+
+    run();
+    run(NETWORK, createUpkeepWorkflow({idle: 'idle', done: 'done', finalized: true}));
+
+    expect(blockNumbers[0]).toBeUndefined();
+    // The SDK tags the last finalized block as -3.
+    expect(blockNumbers[1]!.sign).toBe(-1n);
+    expect(blockNumbers[1]!.absVal).toEqual(Uint8Array.of(3));
   });
 
   test('calls checkUpkeep with the configured checkData', () => {

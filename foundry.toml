@@ -47,3 +47,13 @@ base = { key = "${ETHERSCAN_API_KEY}", chain = 8453 }
 gnosis = { key = "${ETHERSCAN_API_KEY}", chain = 100 }
 bnb = { key = "${ETHERSCAN_API_KEY}", chain = 56, url = 'https://api.bscscan.com/api' }
 scroll = { key = "${ETHERSCAN_API_KEY}", chain = 534352 }
+plasma = { key = "any", chain = 9745 }
+monad = { key = "${ETHERSCAN_API_KEY}", chain = 143 }
+ink = { key = "any", chain = 57073, url = 'https://explorer.inkonchain.com/api' }
+linea = { key = "${ETHERSCAN_API_KEY}", chain = 59144 }
+sonic = { key = "${ETHERSCAN_API_KEY}", chain = 146 }
+celo = { key = "${ETHERSCAN_API_KEY}", chain = 42220 }
+zksync = { key = "${ETHERSCAN_API_KEY}", chain = 324 }
+xlayer = { key = "any", chain = 196 }
+mantle = { key = "${ETHERSCAN_API_KEY}", chain = 5000 }
+megaeth = { key = "${ETHERSCAN_API_KEY}", chain = 4326 }

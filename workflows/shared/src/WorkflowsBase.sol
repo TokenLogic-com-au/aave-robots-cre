@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {OwnableWithGuardian} from 'solidity-utils/contracts/access-control/OwnableWithGuardian.sol';
 import {IWithGuardian} from 'solidity-utils/contracts/access-control/interfaces/IWithGuardian.sol';
+import {Rescuable} from 'solidity-utils/contracts/utils/Rescuable.sol';
+import {RescuableBase} from 'solidity-utils/contracts/utils/RescuableBase.sol';
+import {IRescuable} from 'solidity-utils/contracts/utils/interfaces/IRescuable.sol';
+import {IRescuableBase} from 'solidity-utils/contracts/utils/interfaces/IRescuableBase.sol';
 import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
-import {Rescuable} from 'aave-v4/utils/Rescuable.sol';
-import {IRescuable} from 'aave-v4/interfaces/IRescuable.sol';
 
 import {IReceiver} from './IReceiver.sol';
 import {IAaveCREReceiver} from './IAaveCREReceiver.sol';
 import {IWorkflowsBase} from './IWorkflowsBase.sol';
 
 /// @title WorkflowsBase
-/// @author Aave Labs
+/// @author TokenLogic
 /// @notice Base contract of every Aave CRE robot: owner / guardian access control, token
-/// rescue by the owner, ERC165 and the global automation switch.
-/// @dev Robots implement `_onReport` and `_checkUpkeep`. The switch is applied here rather
+/// rescue by the owner, ERC165 and the global automation pause.
+/// @dev Robots implement `_onReport` and `_checkUpkeep`. The pause is applied here rather
 /// than by each robot so that none can forget it.
 abstract contract WorkflowsBase is IWorkflowsBase, OwnableWithGuardian, Rescuable {
-  bool internal _automationDisabled;
+  bool internal _automationPaused;
 
   /// @param initialOwner_ The address of the initial owner.
   /// @param initialGuardian_ The address of the initial guardian.
@@ -29,7 +31,7 @@ abstract contract WorkflowsBase is IWorkflowsBase, OwnableWithGuardian, Rescuabl
 
   /// @inheritdoc IReceiver
   function onReport(bytes calldata metadata, bytes calldata report) external {
-    require(!_automationDisabled, AutomationIsDisabled());
+    require(!_automationPaused, AutomationIsPaused());
     _onReport(metadata, report);
   }
 
@@ -42,20 +44,32 @@ abstract contract WorkflowsBase is IWorkflowsBase, OwnableWithGuardian, Rescuabl
   }
 
   /// @inheritdoc IWorkflowsBase
-  function enableAutomation() external onlyOwner {
-    require(_automationDisabled, StateUnchanged());
-    _setAutomationDisabled(false);
+  function pauseAutomation() external onlyOwnerOrGuardian {
+    require(!_automationPaused, AutomationStateUnchanged());
+    _setAutomationPaused(true);
   }
 
   /// @inheritdoc IWorkflowsBase
-  function disableAutomation() external onlyOwnerOrGuardian {
-    require(!_automationDisabled, StateUnchanged());
-    _setAutomationDisabled(true);
+  function unpauseAutomation() external onlyOwner {
+    require(_automationPaused, AutomationStateUnchanged());
+    _setAutomationPaused(false);
   }
 
   /// @inheritdoc IWorkflowsBase
-  function isDisabled() public view returns (bool) {
-    return _automationDisabled;
+  function isAutomationPaused() public view returns (bool) {
+    return _automationPaused;
+  }
+
+  /// @inheritdoc Rescuable
+  function whoCanRescue() public view override returns (address) {
+    return owner();
+  }
+
+  /// @inheritdoc IRescuableBase
+  function maxRescue(
+    address
+  ) public view virtual override(IRescuableBase, RescuableBase) returns (uint256) {
+    return type(uint256).max;
   }
 
   /// @inheritdoc IERC165
@@ -66,12 +80,13 @@ abstract contract WorkflowsBase is IWorkflowsBase, OwnableWithGuardian, Rescuabl
       interfaceId == type(IWorkflowsBase).interfaceId ||
       interfaceId == type(IWithGuardian).interfaceId ||
       interfaceId == type(IRescuable).interfaceId ||
+      interfaceId == type(IRescuableBase).interfaceId ||
       interfaceId == type(IERC165).interfaceId;
   }
 
-  /// @dev The robot's `onReport`, only reached while automation is enabled. `onReport` is open
-  /// to anyone with any report, so each robot MUST validate it here: re-check on-chain that the
-  /// action is due, or pin the forwarder and the workflow in `metadata`.
+  /// @dev The robot's `onReport`, only reached while the automation is not paused. `onReport` is
+  /// open to anyone with any report, so each robot MUST validate it here: re-check on-chain that
+  /// the action is due, or pin the forwarder and the workflow in `metadata`.
   function _onReport(bytes calldata metadata, bytes calldata report) internal virtual;
 
   /// @dev The robot's `checkUpkeep`, only reached while `_isUpkeepAllowed` holds.
@@ -81,16 +96,11 @@ abstract contract WorkflowsBase is IWorkflowsBase, OwnableWithGuardian, Rescuabl
 
   /// @dev Gate checked before `_checkUpkeep`; extensions add conditions through `super`.
   function _isUpkeepAllowed() internal view virtual returns (bool) {
-    return !_automationDisabled;
+    return !_automationPaused;
   }
 
-  function _setAutomationDisabled(bool disabled) internal {
-    _automationDisabled = disabled;
-    emit AutomationDisabled(disabled);
-  }
-
-  /// @inheritdoc Rescuable
-  function _rescueGuardian() internal view override returns (address) {
-    return owner();
+  function _setAutomationPaused(bool paused) internal {
+    _automationPaused = paused;
+    emit AutomationPaused(paused);
   }
 }
