@@ -1,25 +1,33 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {Math} from 'openzeppelin-contracts/contracts/utils/math/Math.sol';
-import {PercentageMath} from 'aave-v3-origin/contracts/protocol/libraries/math/PercentageMath.sol';
+import {IPool} from 'aave-v3-origin/contracts/interfaces/IPool.sol';
 
 import {ExecutorBase} from 'aave-cre/ExecutorBase.sol';
 import {ISGhoTopUpExecutor} from './ISGhoTopUpExecutor.sol';
-import {IsGho, IsGhoSteward} from './IsGhoSteward.sol';
+import {IsGho} from './IsGho.sol';
+import {IsGhoSteward} from './IsGhoSteward.sol';
+import {IATokenPool} from './IATokenPool.sol';
 
 /// @title SGhoTopUpExecutor
 /// @author TokenLogic
 /// @notice Tops sGHO up to what it owes plus `BUFFER_DAYS` of yield, with Collector funds sent
 /// through the sGhoSteward, every `FUNDING_INTERVAL` or as soon as it holds less than
-/// `MIN_BUFFER_DAYS` of yield. Runs the requests the `AutomationRouter` passes on.
-/// @dev Holds `FUNDING_MANAGER_ROLE` on the steward and nothing else. The steward enforces the
-/// role, one funding per `MINIMUM_FUNDING_DELAY` and its maximum funding amount. Changing the
-/// configuration takes a new executor, granted the role and set on the route.
+/// `MIN_BUFFER_DAYS` of yield.
+/// @dev Holds `FUNDING_MANAGER_ROLE` on the steward and nothing else. The amount and the source of
+/// a top-up are computed here when the router calls `execute`: the payload of the report is
+/// ignored, so the workflow can only trigger a top-up, not shape it. The steward enforces the
+/// role, its minimum funding delay and its maximum funding amount. Changing the configuration
+/// takes a new executor, granted the role and set on the route.
 contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
+  /// @dev The number of days the annual rate of sGHO is spread over.
   uint256 internal constant DAYS_PER_YEAR = 365;
+
+  /// @dev The denominator of the target rate of sGHO, in basis points.
+  uint256 internal constant PERCENTAGE_FACTOR = 100_00;
 
   /// @inheritdoc ISGhoTopUpExecutor
   uint256 public constant override MIN_BUFFER_DAYS = 2;
@@ -51,11 +59,15 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
   /// @inheritdoc ISGhoTopUpExecutor
   address public immutable override FUNDING_VAULT;
 
-  /// @param router_ The router allowed to call `execute`.
-  /// @param steward_ The sGhoSteward this executor holds `FUNDING_MANAGER_ROLE` on.
-  /// @param bufferDays_ Days of yield sGHO is topped up with.
-  /// @param fundingAToken_ The Collector aToken tried after plain GHO, or zero.
-  /// @param fundingVault_ The Collector vault tried after the aToken, or zero.
+  /// @param router_ The address of the router allowed to call `execute`.
+  /// @param steward_ The address of the sGhoSteward the executor holds `FUNDING_MANAGER_ROLE` on.
+  /// @param bufferDays_ The number of days of yield sGHO is topped up with. It must be greater
+  /// than `MIN_BUFFER_DAYS`, so that a top-up leaves sGHO above the level that triggers the next
+  /// one, and at most `MAX_BUFFER_DAYS`.
+  /// @param fundingAToken_ The address of the Collector aToken used when its GHO does not cover a
+  /// top-up. It must be the GHO aToken of its pool.
+  /// @param fundingVault_ The address of the Collector vault used when neither its GHO nor the
+  /// aToken covers a top-up. It must be a GHO vault other than sGHO.
   constructor(
     address router_,
     address steward_,
@@ -63,144 +75,126 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
     address fundingAToken_,
     address fundingVault_
   ) ExecutorBase(router_) {
-    require(steward_ != address(0), ZeroAddress());
     require(
-      bufferDays_ > MIN_BUFFER_DAYS && bufferDays_ <= MAX_BUFFER_DAYS,
-      InvalidBufferDays(bufferDays_)
+      steward_ != address(0) && fundingAToken_ != address(0) && fundingVault_ != address(0),
+      ZeroAddress()
+    );
+    require(bufferDays_ > MIN_BUFFER_DAYS && bufferDays_ <= MAX_BUFFER_DAYS, InvalidBufferDays());
+
+    address sGho = IsGhoSteward(steward_).SGHO();
+    address gho = IsGhoSteward(steward_).GHO();
+    // The checks the steward makes on a funding source, made here so that a wrong one fails the
+    // deployment and not every top-up.
+    require(
+      IPool(IATokenPool(fundingAToken_).POOL()).getReserveAToken(gho) == fundingAToken_,
+      InvalidFundingSource()
+    );
+    require(
+      fundingVault_ != sGho && IERC4626(fundingVault_).asset() == gho,
+      InvalidFundingSource()
     );
 
     STEWARD = steward_;
-    SGHO = IsGhoSteward(steward_).SGHO();
-    GHO = IsGhoSteward(steward_).GHO();
+    SGHO = sGho;
+    GHO = gho;
     COLLECTOR = IsGhoSteward(steward_).COLLECTOR();
     BUFFER_DAYS = bufferDays_;
     FUNDING_A_TOKEN = fundingAToken_;
     FUNDING_VAULT = fundingVault_;
   }
 
-  /// @dev The request is built at a finalized block and can arrive late. The pause, the gap and
-  /// the schedule are checked again here and the amount is capped at the gap, so it cannot
-  /// overfund.
-  function _execute(bytes calldata payload) internal override {
-    FundingRequest memory request = abi.decode(payload, (FundingRequest));
-    address source = _sourceOf(request.fundingType);
-    require(
-      source != address(0) && request.fundingAddress == source,
-      InvalidFundingSource(request.fundingType, request.fundingAddress)
-    );
+  /// @inheritdoc ISGhoTopUpExecutor
+  function getTopUp()
+    external
+    view
+    returns (uint256 amount, FundingType fundingType, address source)
+  {
+    return _getTopUp();
+  }
 
-    require(!IsGho(SGHO).paused(), SGhoPaused());
-    TopUp memory topUp = _gap();
-    uint256 amount = Math.min(request.amount, topUp.gap);
-    require(amount != 0, NoGap());
-    require(_isDue(topUp), NotDue());
+  /// @dev Funds sGHO with the top-up due at execution. The payload is ignored.
+  function _execute(bytes calldata) internal override {
+    (uint256 amount, FundingType fundingType, address source) = _getTopUp();
+    require(amount != 0, NoTopUpDue());
+    require(source != address(0), InsufficientFunds());
 
-    if (request.fundingType == FundingType.GHO) {
+    if (fundingType == FundingType.GHO) {
       IsGhoSteward(STEWARD).fundSGho(amount);
-    } else if (request.fundingType == FundingType.A_TOKEN) {
+    } else if (fundingType == FundingType.A_TOKEN) {
       IsGhoSteward(STEWARD).fundSGhoFromAToken(source, amount);
     } else {
       IsGhoSteward(STEWARD).fundSGhoFromVault(source, amount);
     }
   }
 
-  /// @inheritdoc ISGhoTopUpExecutor
-  function checkUpkeep(bytes calldata) external view returns (bool, bytes memory) {
-    TopUp memory topUp = _getTopUp();
-    if (topUp.status != Status.READY) return (false, '');
-    return (
-      true,
-      abi.encode(
-        FundingRequest({
-          fundingType: topUp.fundingType,
-          fundingAddress: topUp.fundingAddress,
-          amount: topUp.amount
-        })
-      )
-    );
-  }
+  /// @dev Returns the top-up due now and the source that covers it.
+  /// @return amount The amount of GHO to fund sGHO with, zero if no top-up is due.
+  /// @return fundingType The type of the source.
+  /// @return source The address of the source, zero if no source covers the amount.
+  function _getTopUp()
+    internal
+    view
+    returns (uint256 amount, FundingType fundingType, address source)
+  {
+    if (IsGho(SGHO).paused()) return (0, FundingType.GHO, address(0));
 
-  /// @inheritdoc ISGhoTopUpExecutor
-  function getTopUp() external view returns (TopUp memory) {
-    return _getTopUp();
-  }
+    uint256 totalAssets = IsGho(SGHO).totalAssets();
+    uint256 ghoBalance = IERC20(GHO).balanceOf(SGHO);
+    uint256 targetRate = IsGho(SGHO).targetRate();
 
-  /// @dev The checks run in the order of `Status`; the first that fails is reported.
-  function _getTopUp() internal view returns (TopUp memory topUp) {
-    topUp = _gap();
-    topUp.maxFundingAmount = IsGhoSteward(STEWARD).getMaxFundingAmount();
-    topUp.amount = Math.min(topUp.gap, topUp.maxFundingAmount);
+    uint256 targetBalance = totalAssets + _yield(totalAssets, targetRate, BUFFER_DAYS);
+    if (ghoBalance >= targetBalance) return (0, FundingType.GHO, address(0));
 
-    if (IsGho(SGHO).paused()) {
-      topUp.status = Status.PAUSED;
-    } else if (topUp.gap == 0) {
-      topUp.status = Status.NO_GAP;
-    } else if (topUp.maxFundingAmount == 0) {
-      topUp.status = Status.FUNDING_DISABLED;
-    } else if (
-      block.timestamp < topUp.lastFundingTimestamp + IsGhoSteward(STEWARD).MINIMUM_FUNDING_DELAY()
-    ) {
-      topUp.status = Status.FUNDING_DELAY;
-    } else if (!_isDue(topUp)) {
-      topUp.status = Status.NOT_DUE;
-    } else {
-      bool covered;
-      (covered, topUp.fundingType, topUp.fundingAddress) = _pickSource(topUp.amount);
-      if (!covered) topUp.status = Status.INSUFFICIENT_FUNDS;
+    uint256 lastFunding = IsGhoSteward(STEWARD).getLastFundingTimestamp();
+    if (block.timestamp < lastFunding + IsGhoSteward(STEWARD).MINIMUM_FUNDING_DELAY()) {
+      return (0, FundingType.GHO, address(0));
     }
-  }
-
-  /// @dev `gap = max(0, totalAssets + buffer - ghoBalance)`.
-  function _gap() internal view returns (TopUp memory topUp) {
-    topUp.totalAssets = IsGho(SGHO).totalAssets();
-    topUp.ghoBalance = IERC20(GHO).balanceOf(SGHO);
-    topUp.targetRate = IsGho(SGHO).targetRate();
-    topUp.buffer = _yield(topUp, BUFFER_DAYS);
-    topUp.lastFundingTimestamp = IsGhoSteward(STEWARD).getLastFundingTimestamp();
-
-    uint256 target = topUp.totalAssets + topUp.buffer;
-    if (target > topUp.ghoBalance) topUp.gap = target - topUp.ghoBalance;
-  }
-
-  function _isDue(TopUp memory topUp) internal view returns (bool) {
-    return
-      block.timestamp >= topUp.lastFundingTimestamp + FUNDING_INTERVAL ||
-      topUp.ghoBalance < topUp.totalAssets + _yield(topUp, MIN_BUFFER_DAYS);
-  }
-
-  /// @dev `totalAssets * targetRate / 10_000 * numDays / 365`.
-  function _yield(TopUp memory topUp, uint256 numDays) internal pure returns (uint256) {
-    return
-      (topUp.totalAssets * topUp.targetRate * numDays) /
-      (PercentageMath.PERCENTAGE_FACTOR * DAYS_PER_YEAR);
-  }
-
-  /// @dev The first source that covers the whole amount: plain GHO, the aToken, then the vault.
-  /// The aToken also needs the pool to hold the GHO to withdraw.
-  function _pickSource(uint256 amount) internal view returns (bool, FundingType, address) {
-    if (IERC20(GHO).balanceOf(COLLECTOR) >= amount) return (true, FundingType.GHO, GHO);
-
+    // Due every `FUNDING_INTERVAL`, or earlier once sGHO holds less than `MIN_BUFFER_DAYS` of yield.
     if (
-      FUNDING_A_TOKEN != address(0) &&
-      Math.min(
-        IERC20(FUNDING_A_TOKEN).balanceOf(COLLECTOR),
-        IERC20(GHO).balanceOf(FUNDING_A_TOKEN)
-      ) >=
-      amount
+      block.timestamp < lastFunding + FUNDING_INTERVAL &&
+      ghoBalance >= totalAssets + _yield(totalAssets, targetRate, MIN_BUFFER_DAYS)
     ) {
-      return (true, FundingType.A_TOKEN, FUNDING_A_TOKEN);
+      return (0, FundingType.GHO, address(0));
     }
 
-    if (FUNDING_VAULT != address(0) && IERC4626(FUNDING_VAULT).maxWithdraw(COLLECTOR) >= amount) {
-      return (true, FundingType.VAULT, FUNDING_VAULT);
-    }
+    amount = Math.min(targetBalance - ghoBalance, IsGhoSteward(STEWARD).getMaxFundingAmount());
+    if (amount == 0) return (0, FundingType.GHO, address(0));
 
-    return (false, FundingType.GHO, address(0));
+    (fundingType, source) = _getSource(amount);
   }
 
-  function _sourceOf(FundingType fundingType) internal view returns (address) {
-    if (fundingType == FundingType.GHO) return GHO;
-    if (fundingType == FundingType.A_TOKEN) return FUNDING_A_TOKEN;
-    return FUNDING_VAULT;
+  /// @dev Returns the first source that covers the whole amount: the GHO of the Collector, its
+  /// aToken, then its vault. Sources are not combined, as the steward funds from one at a time.
+  /// @param amount The amount of GHO to cover.
+  /// @return The type of the source.
+  /// @return The address of the source, zero if none covers the amount.
+  function _getSource(uint256 amount) internal view returns (FundingType, address) {
+    if (IERC20(GHO).balanceOf(COLLECTOR) >= amount) return (FundingType.GHO, GHO);
+
+    // The aToken is withdrawn from its pool, which must have the GHO available.
+    uint256 liquidity = IPool(IATokenPool(FUNDING_A_TOKEN).POOL()).getVirtualUnderlyingBalance(GHO);
+    if (Math.min(IERC20(FUNDING_A_TOKEN).balanceOf(COLLECTOR), liquidity) >= amount) {
+      return (FundingType.A_TOKEN, FUNDING_A_TOKEN);
+    }
+
+    if (IERC4626(FUNDING_VAULT).maxWithdraw(COLLECTOR) >= amount) {
+      return (FundingType.VAULT, FUNDING_VAULT);
+    }
+
+    return (FundingType.GHO, address(0));
+  }
+
+  /// @dev Returns the yield sGHO owes over a number of days, rounded down:
+  /// `(totalAssets * targetRate * numDays) / (100_00 * 365)`.
+  /// @param totalAssets The amount of GHO sGHO owes.
+  /// @param targetRate The annual rate of sGHO, in basis points.
+  /// @param numDays The number of days.
+  /// @return The amount of GHO.
+  function _yield(
+    uint256 totalAssets,
+    uint256 targetRate,
+    uint256 numDays
+  ) internal pure returns (uint256) {
+    return (totalAssets * targetRate * numDays) / (PERCENTAGE_FACTOR * DAYS_PER_YEAR);
   }
 }

@@ -1,10 +1,33 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.0;
+pragma solidity 0.8.28;
 
 import {ERC20} from 'openzeppelin-contracts/contracts/token/ERC20/ERC20.sol';
 
 contract MockToken is ERC20 {
   constructor(string memory symbol) ERC20(symbol, symbol) {}
+}
+
+/// @dev A pool that only reports the aToken of a reserve and the amount it has available to
+/// withdraw.
+contract MockPool {
+  mapping(address asset => address) public getReserveAToken;
+  mapping(address asset => uint128) public getVirtualUnderlyingBalance;
+
+  function setReserveAToken(address asset, address aToken) external {
+    getReserveAToken[asset] = aToken;
+  }
+
+  function setVirtualUnderlyingBalance(address asset, uint128 balance) external {
+    getVirtualUnderlyingBalance[asset] = balance;
+  }
+}
+
+contract MockAToken is ERC20 {
+  address public immutable POOL;
+
+  constructor(address pool) ERC20('aGHO', 'aGHO') {
+    POOL = pool;
+  }
 }
 
 contract MockSGho {
@@ -26,7 +49,12 @@ contract MockSGho {
 }
 
 contract MockVault {
+  address public immutable asset;
   mapping(address owner => uint256) public maxWithdraw;
+
+  constructor(address asset_) {
+    asset = asset_;
+  }
 
   function setMaxWithdraw(address owner, uint256 amount) external {
     maxWithdraw[owner] = amount;

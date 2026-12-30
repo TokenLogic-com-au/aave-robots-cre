@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.0;
+pragma solidity 0.8.28;
 
 import {Test} from 'forge-std/Test.sol';
 
@@ -14,7 +14,8 @@ import {DeployAutomationRouter} from '../../automation-router/scripts/DeployAuto
 
 import {SGhoTopUpExecutor} from '../src/SGhoTopUpExecutor.sol';
 import {ISGhoTopUpExecutor} from '../src/ISGhoTopUpExecutor.sol';
-import {IsGho, IsGhoSteward} from '../src/IsGhoSteward.sol';
+import {IsGho} from '../src/IsGho.sol';
+import {IsGhoSteward} from '../src/IsGhoSteward.sol';
 import {DeploySGhoTopUpExecutor} from '../scripts/DeploySGhoTopUpExecutor.s.sol';
 
 /// @dev Live sGHO, GHO, Collector and steward; the executor is only granted its role.
@@ -91,32 +92,31 @@ contract SGhoTopUpExecutorFork is Test {
     uint256 held = IERC20(GHO).balanceOf(SGHO);
     uint256 buffer = (owed * IsGho(SGHO).targetRate() * script.BUFFER_DAYS()) / (10_000 * 365);
 
-    ISGhoTopUpExecutor.TopUp memory topUp = executor.getTopUp();
-    assertEq(topUp.totalAssets, owed, 'owed');
-    assertEq(topUp.ghoBalance, held, 'held');
-    assertEq(topUp.buffer, buffer, 'buffer');
-    assertEq(topUp.gap, owed + buffer - held, 'gap');
-    assertEq(topUp.amount, topUp.gap, 'amount');
-    assertEq(uint8(topUp.status), uint8(ISGhoTopUpExecutor.Status.READY), 'status');
+    (uint256 amount, , ) = executor.getTopUp();
+    assertGt(amount, 0, 'no top-up due');
+    assertEq(amount, owed + buffer - held, 'amount');
   }
 
   /// At the fork block the Collector's plain GHO does not cover the top-up, so the aToken does.
   function test_getTopUp_fallsBackToTheAToken() public view {
-    ISGhoTopUpExecutor.TopUp memory topUp = executor.getTopUp();
-    assertLt(IERC20(GHO).balanceOf(COLLECTOR), topUp.amount, 'collector GHO covers the top-up');
-    assertEq(uint8(topUp.fundingType), uint8(ISGhoTopUpExecutor.FundingType.A_TOKEN), 'type');
-    assertEq(topUp.fundingAddress, script.FUNDING_A_TOKEN(), 'source');
+    (uint256 amount, ISGhoTopUpExecutor.FundingType fundingType, address source) = executor
+      .getTopUp();
+    assertLt(IERC20(GHO).balanceOf(COLLECTOR), amount, 'collector GHO covers the top-up');
+    assertEq(uint8(fundingType), uint8(ISGhoTopUpExecutor.FundingType.A_TOKEN), 'type');
+    assertEq(source, script.FUNDING_A_TOKEN(), 'source');
   }
 
   function test_getTopUp_usesPlainGho_whenTheCollectorCoversIt() public {
-    deal(GHO, COLLECTOR, executor.getTopUp().amount);
-    ISGhoTopUpExecutor.TopUp memory topUp = executor.getTopUp();
-    assertEq(uint8(topUp.fundingType), uint8(ISGhoTopUpExecutor.FundingType.GHO), 'type');
-    assertEq(topUp.fundingAddress, GHO, 'source');
+    (uint256 amount, , ) = executor.getTopUp();
+    deal(GHO, COLLECTOR, amount);
+
+    (, ISGhoTopUpExecutor.FundingType fundingType, address source) = executor.getTopUp();
+    assertEq(uint8(fundingType), uint8(ISGhoTopUpExecutor.FundingType.GHO), 'type');
+    assertEq(source, GHO, 'source');
   }
 
   function test_router_fundsSGhoFromTheCollector() public {
-    uint256 amount = executor.getTopUp().amount;
+    (uint256 amount, , ) = executor.getTopUp();
     uint256 held = IERC20(GHO).balanceOf(SGHO);
     uint256 collectorATokens = IERC20(script.FUNDING_A_TOKEN()).balanceOf(COLLECTOR);
 
@@ -129,7 +129,7 @@ contract SGhoTopUpExecutorFork is Test {
       2,
       'collector aTokens'
     );
-    _assertStatus(ISGhoTopUpExecutor.Status.NO_GAP);
+    _assertNoTopUp();
   }
 
   /// Four days of yield are close to the steward's maximum, so the amount may be capped.
@@ -137,45 +137,44 @@ contract SGhoTopUpExecutorFork is Test {
     _deliver();
 
     vm.warp(block.timestamp + 1 days);
-    _assertStatus(ISGhoTopUpExecutor.Status.NOT_DUE);
+    _assertNoTopUp();
     vm.warp(block.timestamp + 3 days - 1);
-    _assertStatus(ISGhoTopUpExecutor.Status.NOT_DUE);
+    _assertNoTopUp();
     vm.warp(block.timestamp + 1);
-    _assertStatus(ISGhoTopUpExecutor.Status.READY);
 
-    ISGhoTopUpExecutor.TopUp memory topUp = executor.getTopUp();
-    uint256 dayOfYield = (topUp.totalAssets * topUp.targetRate) / (10_000 * 365);
-    assertApproxEqRel(topUp.gap, 4 * dayOfYield, 0.01e18, 'gap after four days');
+    (uint256 amount, , ) = executor.getTopUp();
+    uint256 held = IERC20(GHO).balanceOf(SGHO);
+    uint256 dayOfYield = (IsGho(SGHO).totalAssets() * IsGho(SGHO).targetRate()) / (10_000 * 365);
+    assertLe(amount, steward.getMaxFundingAmount(), 'amount above the maximum');
+    if (amount < steward.getMaxFundingAmount()) {
+      assertApproxEqRel(amount, 4 * dayOfYield, 0.01e18, 'top-up after four days');
+    }
 
     _deliver();
-    assertEq(
-      IERC20(GHO).balanceOf(SGHO),
-      topUp.ghoBalance + topUp.amount,
-      'sGHO balance after the second top-up'
-    );
+    assertEq(IERC20(GHO).balanceOf(SGHO), held + amount, 'sGHO balance after the second top-up');
   }
 
   /// Below two days of yield the gap is over five days, above the steward's maximum.
   function test_topUp_isEarlyAndCapped_whenBelowTheMinBuffer() public {
     _deliver();
     vm.warp(block.timestamp + 1 days);
-    _assertStatus(ISGhoTopUpExecutor.Status.NOT_DUE);
+    _assertNoTopUp();
 
-    deal(GHO, SGHO, IsGho(SGHO).totalAssets());
-    ISGhoTopUpExecutor.TopUp memory topUp = executor.getTopUp();
-    assertEq(uint8(topUp.status), uint8(ISGhoTopUpExecutor.Status.READY), 'status');
-    assertGt(topUp.gap, topUp.maxFundingAmount, 'gap within the maximum');
-    assertEq(topUp.amount, steward.getMaxFundingAmount(), 'amount');
+    uint256 held = IsGho(SGHO).totalAssets();
+    deal(GHO, SGHO, held);
+    (uint256 amount, , ) = executor.getTopUp();
+    assertEq(amount, steward.getMaxFundingAmount(), 'amount');
 
     _deliver();
-    assertEq(IERC20(GHO).balanceOf(SGHO), topUp.ghoBalance + topUp.amount, 'sGHO balance');
+    assertEq(IERC20(GHO).balanceOf(SGHO), held + amount, 'sGHO balance');
   }
 
   /// Six-hourly runs at the live size and rate never leave sGHO short of what it owes.
   function test_topUp_keepsSGhoCovered_overAMonth() public {
     uint256 fundings;
     for (uint256 i = 0; i < 30 * 4; i++) {
-      if (executor.getTopUp().status == ISGhoTopUpExecutor.Status.READY) {
+      (uint256 amount, , ) = executor.getTopUp();
+      if (amount != 0) {
         _deliver();
         fundings++;
       }
@@ -186,15 +185,14 @@ contract SGhoTopUpExecutorFork is Test {
     assertLe(fundings, 9, 'too many fundings');
   }
 
-  /// Forwards the `checkUpkeep` request the way the workflow signs it, with production metadata.
+  /// Delivers a report with an empty payload, the way the workflow signs it, with production
+  /// metadata.
   function _deliver() internal {
-    (bool needed, bytes memory payload) = executor.checkUpkeep('');
-    assertTrue(needed, 'upkeep not needed');
     bytes memory report = abi.encode(
       ROUTE_ID,
       router.CHAIN_SELECTOR(),
       uint40(block.timestamp),
-      payload
+      ''
     );
     vm.prank(forwarder);
     router.onReport(
@@ -203,7 +201,8 @@ contract SGhoTopUpExecutorFork is Test {
     );
   }
 
-  function _assertStatus(ISGhoTopUpExecutor.Status expected) internal view {
-    assertEq(uint8(executor.getTopUp().status), uint8(expected), 'status');
+  function _assertNoTopUp() internal view {
+    (uint256 amount, , ) = executor.getTopUp();
+    assertEq(amount, 0, 'top-up due');
   }
 }

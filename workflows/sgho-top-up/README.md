@@ -16,11 +16,13 @@ sgho-top-up/
 ├── src/
 │   ├── SGhoTopUpExecutor.sol           # the executor (ExecutorBase) — holds FUNDING_MANAGER_ROLE
 │   ├── ISGhoTopUpExecutor.sol          # executor interface
-│   └── IsGhoSteward.sol                # the sGHO and sGhoSteward functions the executor uses
+│   ├── IsGho.sol                       # the sGHO views the executor uses
+│   ├── IsGhoSteward.sol                # the sGhoSteward functions the executor uses
+│   └── IATokenPool.sol                 # the aToken view the executor uses
 ├── tests/
-│   ├── SGhoTopUpExecutor.t.sol         # unit tests (mocked sGHO, steward and tokens), one through the router
+│   ├── SGhoTopUpExecutor.t.sol         # unit tests (mocked sGHO, steward, pool and tokens)
 │   ├── SGhoTopUpExecutor.fork.t.sol    # fork tests: live sGHO, GHO, Collector and steward
-│   └── helpers/SGhoMocks.sol
+│   └── mocks/SGhoMocks.sol
 ├── scripts/
 │   └── DeploySGhoTopUpExecutor.s.sol   # stand-alone forge deploy, Ethereum only
 └── offchain/                           # CRE workflow — see offchain/README.md
@@ -38,42 +40,42 @@ gap    = max(0, owed + buffer − held)
 amount = min(gap, steward maximum)
 ```
 
-`getTopUp()` returns these values, the steward's maximum and last funding, and a `Status`:
-`READY`, or the first check that fails, in this order:
+`getTopUp()` returns the `amount`, the type of the source and its address. The amount is zero when
+no top-up is due:
 
-1. `PAUSED` — sGHO is paused.
-2. `NO_GAP` — `gap` is zero.
-3. `FUNDING_DISABLED` — the steward's `getMaxFundingAmount()` is zero.
-4. `FUNDING_DELAY` — less than the steward's `MINIMUM_FUNDING_DELAY` (1 day) since its last
-   funding, which counts manual fundings too.
-5. `NOT_DUE` — less than `FUNDING_INTERVAL` (4 days) since the last funding, and sGHO holds at
-   least `MIN_BUFFER_DAYS` (2) of yield.
-6. `INSUFFICIENT_FUNDS` — no source covers the whole `amount`. Sources are tried in order:
-   the Collector's plain GHO, then `FUNDING_A_TOKEN` (the Collector's balance, capped by the GHO
-   the pool holds), then `FUNDING_VAULT` (`maxWithdraw` of the Collector). Sources
-   are not combined, since the steward allows one funding a day and each takes a single source.
+- sGHO is paused;
+- `gap` is zero;
+- the steward's `getMaxFundingAmount()` is zero;
+- less than the steward's `MINIMUM_FUNDING_DELAY` (1 day) has passed since its last funding,
+  which counts manual fundings too;
+- less than `FUNDING_INTERVAL` (4 days) has passed since the last funding and sGHO holds at least
+  `MIN_BUFFER_DAYS` (2) of yield.
 
-- `checkUpkeep(checkData) → (needed, payload)` — `checkData` is unused. When `READY`, returns
-  `abi.encode(FundingRequest)`: funding type, funding token and amount.
-- `execute(payload)` — only from `ROUTER`. Rejects a funding token other than the configured one
-  for its type (`InvalidFundingSource`), a paused sGHO (`SGhoPaused`), a gap closed since the
-  request (`NoGap`) and a top-up that is not due (`NotDue`). Funds the smaller of the requested amount and the gap recomputed at
-  execution, through `fundSGho`, `fundSGhoFromAToken` or `fundSGhoFromVault`.
+The source is the first that covers the whole `amount`: the Collector's plain GHO, then
+`FUNDING_A_TOKEN` (the Collector's balance, capped by the GHO its pool has available), then
+`FUNDING_VAULT` (`maxWithdraw` of the Collector). Sources are not combined, since the steward
+allows one funding a day and each takes a single source. If a top-up is due and no source covers
+it, the amount is returned with a zero source.
+
+`execute(payload)`, only from `ROUTER`, ignores the payload: it computes the top-up again and
+funds it through `fundSGho`, `fundSGhoFromAToken` or `fundSGhoFromVault`. It reverts with
+`NoTopUpDue` if the amount is zero and `InsufficientFunds` if no source covers it. The workflow
+therefore only decides when to try; the amount and the source are always the executor's.
 
 The router checks the rest before calling `execute`: the forwarder, the route, the workflow id,
 name and owner, the chain and the cron slot. A delivery that reverts does not consume its slot,
-so a request can arrive late; the gap check at execution makes that safe.
+so a report can arrive late; the top-up is computed at execution, which makes that safe.
 
 ### Worst case
 
-If the workflow is fully hijacked, it can move at most the steward's `getMaxFundingAmount()` a
-day, only into sGHO, where it stays as prepaid yield. The amount is also capped at the real gap.
+The workflow chooses nothing: a fully hijacked workflow can only trigger the top-up the executor
+computes, which reverts unless one is due. Each top-up is at most the steward's
+`getMaxFundingAmount()`, at most once a day, only into sGHO, and never more than the gap.
 
 ### Configuration
 
 Everything is immutable: `ROUTER`, `STEWARD` (sGHO, GHO and the Collector are read from it),
-`BUFFER_DAYS` (7, above `MIN_BUFFER_DAYS` = 2 and at most `MAX_BUFFER_DAYS` = 7), `FUNDING_A_TOKEN` and `FUNDING_VAULT` (zero
-disables the source). Changing any of them takes a new executor, granted the role and set on the
+`BUFFER_DAYS` (7, above `MIN_BUFFER_DAYS` = 2 and at most `MAX_BUFFER_DAYS` = 7), `FUNDING_A_TOKEN` and `FUNDING_VAULT` (both required: the constructor checks that the aToken is the GHO aToken of its pool and that the vault is a GHO vault other than sGHO). Changing any of them takes a new executor, granted the role and set on the
 route.
 
 To stop the job, revoke `FUNDING_MANAGER_ROLE` from the executor, pause the route on the router
@@ -123,7 +125,7 @@ make test-offchain-sgho-top-up                                                  
 ```
 
 The fork test checks `getTopUp` against the formula on live sGHO, the fallback to the aToken
-when the Collector's plain GHO falls short, a request delivered through the router with
+when the Collector's plain GHO falls short, a report delivered through the router with
 production metadata, and that top-ups come every four days, or earlier and capped at the steward's maximum
 when sGHO runs low.
 
@@ -134,6 +136,6 @@ make deploy-sgho-top-up env=Mainnet dry=1   # simulate
 make deploy-sgho-top-up env=Mainnet         # broadcast + verify
 ```
 
-The script sets the router, the steward, seven buffer days and the Prime GHO aToken as the fallback source. No
-vault: the Collector holds no GHO vault shares. After deploying, paste the executor address
+The script sets the router, the steward, seven buffer days, the Prime GHO aToken as the first fallback source and the
+GHO TokenizationSpoke of Aave V4 as the second. The Collector holds no shares of that vault yet, so it is skipped until it does. After deploying, paste the executor address
 into `receiver` in `offchain/config.production.json`.

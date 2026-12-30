@@ -6,25 +6,22 @@ import {
   decodeFunctionData,
   encodeFunctionResult,
   hexToBytes,
-  keccak256,
   parseAbi,
   parseUnits,
-  toHex,
+  zeroAddress,
   type Hex,
 } from 'viem';
 
-import {IAaveCREReceiverABI} from '../../shared/offchain/abi/IAaveCREReceiver';
 import {ISGhoTopUpExecutorABI} from '../../shared/offchain/abi/ISGhoTopUpExecutor';
 import {encodeRouterReport} from '../../shared/offchain/router';
 import {
   chainSelectorOf,
-  encodeCheckUpkeepResult,
   mockWrite,
   robotErrorOf,
   TEST_REPORT_METADATA,
   TEST_TX_HASH,
 } from '../../shared/offchain/testing/mocks';
-import {configSchema, createExecutorHandler, initWorkflow, STATUS} from './workflow';
+import {configSchema, createExecutorHandler, initWorkflow, ROUTE_ID} from './workflow';
 import productionConfig from './config.production.json';
 
 const CHAIN_NAME = 'ethereum-mainnet';
@@ -33,7 +30,6 @@ const EXECUTOR = '0x1111111111111111111111111111111111111111' as Hex;
 const ROUTER = '0x2222222222222222222222222222222222222222' as Hex;
 const FORWARDER = '0x3333333333333333333333333333333333333333' as Hex;
 const A_TOKEN = '0x18eFE565A5373f430e2F809b97De30335B3ad96A' as Hex;
-const REQUEST = '0xbeef' as Hex;
 const FINALIZED_BLOCK = 26_640_000n;
 const SLOT = 1_765_000_000n;
 const PAYLOAD = {scheduledExecutionTime: {seconds: SLOT, nanos: 0}};
@@ -42,7 +38,6 @@ const NETWORK = {chainName: CHAIN_NAME, isTestnet: false, receiver: EXECUTOR};
 // Every view the workflow calls, on the executor and on the router.
 const ABI = [
   ...ISGhoTopUpExecutorABI,
-  ...IAaveCREReceiverABI,
   ...parseAbi([
     'function ROUTER() view returns (address)',
     'function forwarder() view returns (address)',
@@ -50,40 +45,28 @@ const ABI = [
   ]),
 ];
 
-const READY = {
-  status: STATUS.indexOf('READY'),
-  totalAssets: parseUnits('198349938', 18),
-  ghoBalance: parseUnits('198111910', 18),
-  targetRate: 450,
-  buffer: parseUnits('48908', 18),
-  gap: parseUnits('286936', 18),
-  amount: parseUnits('286936', 18),
-  maxFundingAmount: parseUnits('500000', 18),
-  lastFundingTimestamp: 1_764_900_000n,
-  fundingType: 1,
-  fundingAddress: A_TOKEN,
-};
+// `getTopUp()`: amount, funding type (1 is the aToken) and source.
+type TopUp = readonly [bigint, number, Hex];
+const AMOUNT = parseUnits('286936', 18);
+const DUE: TopUp = [AMOUNT, 1, A_TOKEN];
+const NOT_DUE: TopUp = [0n, 0, zeroAddress];
+const UNFUNDED: TopUp = [AMOUNT, 0, zeroAddress];
 
-type TopUp = typeof READY;
-type Call = {to: Hex; functionName: string; args: readonly unknown[]; blockNumber?: bigint};
+type Call = {to: Hex; functionName: string; blockNumber?: bigint};
 
-function mockChain(evmMock: EvmMock, topUp: TopUp, upkeepNeeded = true): Call[] {
+function mockChain(evmMock: EvmMock, topUp: TopUp): Call[] {
   const calls: Call[] = [];
   evmMock.headerByNumber = (req) => {
     expect(protoBigIntToBigint(req.blockNumber!)).toBe(-3n);
     return {header: {blockNumber: bigintToProtoBigInt(FINALIZED_BLOCK)}};
   };
   evmMock.callContract = (req) => {
-    const {functionName, args} = decodeFunctionData({abi: ABI, data: bytesToHex(req.call!.data)});
+    const {functionName} = decodeFunctionData({abi: ABI, data: bytesToHex(req.call!.data)});
     calls.push({
       to: bytesToHex(req.call!.to),
       functionName,
-      args: args ?? [],
       blockNumber: req.blockNumber ? protoBigIntToBigint(req.blockNumber) : undefined,
     });
-    if (functionName === 'checkUpkeep') {
-      return {data: encodeCheckUpkeepResult(upkeepNeeded, REQUEST)};
-    }
     const result = {getTopUp: topUp, ROUTER, forwarder: FORWARDER, CHAIN_SELECTOR}[functionName];
     if (result === undefined) throw new Error(`unmocked ${functionName}`);
     return {data: hexToBytes(encodeFunctionResult({abi: ABI, functionName, result} as never))};
@@ -95,74 +78,72 @@ const handle = createExecutorHandler(NETWORK);
 const run = (runtime = newTestRuntime()) => handle(runtime as never, PAYLOAD as never);
 
 describe('sgho-top-up workflow', () => {
-  test('logs the state and stops when the executor is not ready', () => {
+  test('logs the top-up and stops when none is due', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    const calls = mockChain(evmMock, {...READY, status: STATUS.indexOf('NOT_DUE')});
+    const calls = mockChain(evmMock, NOT_DUE);
     const {writes} = mockWrite(evmMock);
 
     const runtime = newTestRuntime();
-    expect(run(runtime)).toBe('No top-up: NOT_DUE');
+    expect(run(runtime)).toBe('No top-up due');
     expect(calls.map((c) => c.functionName)).toEqual(['getTopUp']);
     expect(writes).toEqual([]);
-    const log = runtime.getLogs().find((l) => l.includes('status=NOT_DUE'));
-    expect(log).toContain(`block=${FINALIZED_BLOCK}`);
-    expect(log).toContain('owed=198349938 held=198111910');
-    expect(log).toContain('rate=450bps buffer=48908 | gap=286936 topUp=286936');
-    expect(log).toContain('maxFunding=500000 lastFunding=2025-12-05T02:00:00.000Z');
+    expect(
+      runtime.getLogs().find((l) => l.includes(`block=${FINALIZED_BLOCK} topUp=0`)),
+    ).toBeDefined();
   });
 
-  test('reads the top-up and the request at the finalized block', () => {
+  test('fails the run without writing when no Collector source covers the top-up', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    const calls = mockChain(evmMock, READY);
+    mockChain(evmMock, UNFUNDED);
+    const {writes} = mockWrite(evmMock);
+
+    expect(() => run()).toThrow('no Collector source covers a top-up of 286936 GHO');
+    expect(writes).toEqual([]);
+  });
+
+  test('reads the top-up at the finalized block', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    const calls = mockChain(evmMock, DUE);
     mockWrite(evmMock);
 
     run();
     const byName = Object.fromEntries(calls.map((c) => [c.functionName, c]));
+    expect(byName.getTopUp.to).toBe(EXECUTOR);
     expect(byName.getTopUp.blockNumber).toBe(FINALIZED_BLOCK);
-    expect(byName.checkUpkeep.blockNumber).toBe(FINALIZED_BLOCK);
     expect(byName.ROUTER.to).toBe(EXECUTOR);
     expect(byName.forwarder.to).toBe(ROUTER);
     expect(byName.CHAIN_SELECTOR.to).toBe(ROUTER);
   });
 
-  test('estimates onReport on the router as the forwarder, then writes the report to it', () => {
+  test('estimates onReport on the router as the forwarder, then writes an empty payload to it', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    mockChain(evmMock, READY);
+    mockChain(evmMock, DUE);
     const {estimates, writes} = mockWrite(evmMock);
 
     const runtime = newTestRuntime();
-    expect(run(runtime)).toBe(`funded ${READY.amount} from A_TOKEN ${A_TOKEN}, tx=${TEST_TX_HASH}`);
+    expect(run(runtime)).toBe(`funded about ${AMOUNT} from ${A_TOKEN}, tx=${TEST_TX_HASH}`);
     expect(estimates).toEqual([
       {
         from: FORWARDER,
         to: ROUTER,
         metadata: TEST_REPORT_METADATA,
         report: encodeRouterReport({
-          routeId: keccak256(toHex('sgho-top-up')),
+          routeId: ROUTE_ID,
           chainSelector: CHAIN_SELECTOR,
           slotTimestamp: SLOT,
-          payload: REQUEST,
+          payload: '0x',
         }),
       },
     ]);
     expect(writes).toEqual([{receiver: ROUTER}]);
     expect(
-      runtime.getLogs().find((l) => l.includes('funded 286936 GHO from A_TOKEN')),
+      runtime.getLogs().find((l) => l.includes(`funded about 286936 GHO from ${A_TOKEN}`)),
     ).toBeDefined();
-  });
-
-  test('does not write when the executor no longer needs a top-up', () => {
-    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    mockChain(evmMock, READY, false);
-    const {writes} = mockWrite(evmMock);
-
-    expect(run()).toBe('No top-up');
-    expect(writes).toEqual([]);
   });
 
   test('throws ESTIMATE_REVERTED without writing when the onReport estimate reverts', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    mockChain(evmMock, READY);
+    mockChain(evmMock, DUE);
     const {writes} = mockWrite(evmMock);
     evmMock.estimateGas = () => {
       throw new Error('InvalidWorkflow');
@@ -174,7 +155,7 @@ describe('sgho-top-up workflow', () => {
 
   test('stops when the trigger has no cron slot', () => {
     const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
-    const calls = mockChain(evmMock, READY);
+    const calls = mockChain(evmMock, DUE);
 
     expect(handle(newTestRuntime() as never, {} as never)).toBe('No cron slot');
     expect(calls).toEqual([]);
