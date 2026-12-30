@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.0;
+pragma solidity 0.8.28;
 
 import {ChainIds} from 'solidity-utils/contracts/utils/ChainHelpers.sol';
 import {GovernanceV3Ethereum} from 'aave-address-book/GovernanceV3Ethereum.sol';
@@ -13,7 +13,7 @@ import {GovernanceV3Plasma} from 'aave-address-book/GovernanceV3Plasma.sol';
 import {GovernanceV3Monad} from 'aave-address-book/GovernanceV3Monad.sol';
 
 /// @title GovernanceOwners
-/// @author Aave Labs
+/// @author TokenLogic
 /// @notice Owner and guardian of a robot on each chain: the chain's Aave Governance V3 short
 /// executor and governance guardian.
 library GovernanceOwners {
@@ -21,6 +21,10 @@ library GovernanceOwners {
   /// @param chainId The chain id.
   error UnsupportedChain(uint256 chainId);
 
+  /// @notice Returns the owner and guardian of a robot on a chain.
+  /// @param chainId The chain id.
+  /// @return owner The address of the chain's Aave Governance V3 short executor.
+  /// @return guardian The address of the chain's governance guardian.
   function get(uint256 chainId) internal pure returns (address owner, address guardian) {
     if (chainId == ChainIds.MAINNET) {
       return (GovernanceV3Ethereum.EXECUTOR_LVL_1, GovernanceV3Ethereum.GOVERNANCE_GUARDIAN);

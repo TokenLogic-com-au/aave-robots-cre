@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {AggregatorInterface} from 'aave-v3-origin/contracts/dependencies/chainlink/AggregatorInterface.sol';
 import {IERC165} from 'openzeppelin-contracts/contracts/utils/introspection/IERC165.sol';
@@ -8,9 +8,10 @@ import {WorkflowsBase} from './WorkflowsBase.sol';
 import {IGasCappedWorkflowsBase} from './IGasCappedWorkflowsBase.sol';
 
 /// @title GasCappedWorkflowsBase
-/// @author Aave Labs
-/// @notice `WorkflowsBase` whose `checkUpkeep` reports no upkeep while the gas price is above
-/// a cap, or the feed has not updated within `GAS_PRICE_MAX_AGE`.
+/// @author TokenLogic
+/// @notice `WorkflowsBase` whose `checkUpkeep` reports no upkeep while the gas price is above a
+/// cap. A feed answer older than `GAS_PRICE_MAX_AGE` is ignored: the robot is not capped until
+/// the feed updates.
 /// @dev Only `checkUpkeep` is gated: a report already in flight still executes.
 abstract contract GasCappedWorkflowsBase is WorkflowsBase, IGasCappedWorkflowsBase {
   /// @inheritdoc IGasCappedWorkflowsBase
@@ -56,10 +57,8 @@ abstract contract GasCappedWorkflowsBase is WorkflowsBase, IGasCappedWorkflowsBa
     if (GAS_PRICE_ORACLE == address(0)) return true;
     (, int256 gasPrice, , uint256 updatedAt, ) = AggregatorInterface(GAS_PRICE_ORACLE)
       .latestRoundData();
-    return
-      block.timestamp - updatedAt <= GAS_PRICE_MAX_AGE &&
-      gasPrice >= 0 &&
-      uint256(gasPrice) <= _maxGasPrice;
+    if (block.timestamp > updatedAt + GAS_PRICE_MAX_AGE) return true;
+    return gasPrice >= 0 && uint256(gasPrice) <= _maxGasPrice;
   }
 
   /// @inheritdoc IERC165

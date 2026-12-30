@@ -5,7 +5,7 @@ import {Test} from 'forge-std/Test.sol';
 
 import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
 
-import {MockExecutor} from './helpers/MockExecutor.sol';
+import {MockExecutor} from './mocks/MockExecutor.sol';
 
 contract ExecutorBaseTest is Test {
   MockExecutor internal executor;

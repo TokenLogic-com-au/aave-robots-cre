@@ -39,9 +39,7 @@ export function maxWriteGas(evmClient: EvmClient): bigint {
 export function deployedNetworks<TNetwork extends {chainName: string; receiver: string}>(
   networks: readonly TNetwork[],
 ): DeployedNetwork<TNetwork>[] {
-  return networks.filter(
-    (network): network is DeployedNetwork<TNetwork> => !!network.chainName && !!network.receiver,
-  );
+  return networks.filter((network): network is DeployedNetwork<TNetwork> => !!network.receiver);
 }
 
 /// Trigger callback that resolves the network's EVM client and runs `run` with it. Errors are

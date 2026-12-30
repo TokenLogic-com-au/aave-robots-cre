@@ -23,7 +23,7 @@ workflows/
 │   │   ├── IAaveCREReceiver.sol       # IReceiver + checkUpkeep
 │   │   ├── WorkflowsBase.sol          # base of a robot the forwarder calls directly
 │   │   ├── GasCappedWorkflowsBase.sol # WorkflowsBase + gas price cap on checkUpkeep
-│   │   ├── IdDenylist.sol             # per-id exclusion (proposals, payloads)
+│   │   ├── IdPausable.sol             # per-id pause     (proposals, payloads)
 │   │   └── ExecutorBase.sol           # base of a robot a router calls, for jobs that need a role
 │   ├── scripts/
 │   │   └── GovernanceOwners.sol       # owner / guardian per chain for deploy scripts
@@ -62,9 +62,9 @@ A robot takes one of two shapes, decided by one question: could anyone calling t
 
 ### `WorkflowsBase` — robots the forwarder calls directly
 
-Every new robot the forwarder calls directly MUST inherit [`WorkflowsBase`](workflows/shared/src/WorkflowsBase.sol), which implements [`IAaveCREReceiver`](workflows/shared/src/IAaveCREReceiver.sol) and the parts every robot repeats: `OwnableWithGuardian` access control, `Rescuable` with the owner as rescue guardian, ERC165 and a global automation switch (`disableAutomation()` by the owner or guardian, `enableAutomation()` by the owner). Robots implement `_onReport` and `_checkUpkeep`; while automation is disabled `checkUpkeep` reports no upkeep and `onReport` reverts. Robots gated on the gas price inherit [`GasCappedWorkflowsBase`](workflows/shared/src/GasCappedWorkflowsBase.sol) instead, and robots that exclude single proposals / payloads also mix in [`IdDenylist`](workflows/shared/src/IdDenylist.sol).
+Every new robot the forwarder calls directly MUST inherit [`WorkflowsBase`](workflows/shared/src/WorkflowsBase.sol), which implements [`IAaveCREReceiver`](workflows/shared/src/IAaveCREReceiver.sol) and the parts every robot repeats: `OwnableWithGuardian` access control, `Rescuable` with the owner as rescue guardian, ERC165 and a global automation pause (`pauseAutomation()` by the owner or guardian, `unpauseAutomation()` by the owner). Robots implement `_onReport` and `_checkUpkeep`; while the automation is paused `checkUpkeep` reports no upkeep and `onReport` reverts. Robots gated on the gas price inherit [`GasCappedWorkflowsBase`](workflows/shared/src/GasCappedWorkflowsBase.sol) instead, and robots that pause single proposals / payloads also mix in [`IdPausable`](workflows/shared/src/IdPausable.sol).
 
-`FeeSharesMinter` predates the base: it implements `IAaveCREReceiver` itself, with its own owner / guardian and no global automation switch.
+`FeeSharesMinter` predates the base: it implements `IAaveCREReceiver` itself, with its own owner / guardian and no global automation pause.
 
 `IAaveCREReceiver` exposes two surfaces:
 
@@ -81,7 +81,7 @@ To use another contract, add `abi/<Contract>.ts` exporting `<Contract>ABI` with 
 
 ### `ExecutorBase` — robots behind a router
 
-A job whose call needs a role does not receive reports itself. The forwarder delivers the report to the chain's router, which checks that it comes from the workflow the job expects and passes its payload on to the job's executor. The executor inherits [`ExecutorBase`](workflows/shared/src/ExecutorBase.sol): it takes the router in its constructor, accepts `execute(payload)` from the router only, and implements `_execute`. It holds the job's one permission and nothing else: no owner, guardian or automation switch of its own, since stopping a job is done on the router or by revoking the role.
+A job whose call needs a role does not receive reports itself. The forwarder delivers the report to the chain's router, which checks that it comes from the workflow the job expects and passes its payload on to the job's executor. The executor inherits [`ExecutorBase`](workflows/shared/src/ExecutorBase.sol): it takes the router in its constructor, accepts `execute(payload)` from the router only, and implements `_execute`. It holds the job's one permission and nothing else: no owner, guardian or automation pause of its own, since stopping a job is done on the router or by revoking the role.
 
 The router contract is not in this repo yet; it arrives with the first job that uses it. Off-chain, [`router.ts`](workflows/shared/offchain/router.ts) already has the report envelope and the write (`submitRoutedReport`).
 
@@ -119,7 +119,7 @@ make test           # both
 
 `make typecheck` typechecks the TypeScript of every workflow and `make test-offchain` runs every offchain unit test; `make test-offchain-<robot>` runs one robot's (`shared` for the shared helpers). A new robot needs no Makefile change. Offchain tests use the cre-sdk's `EvmMock` to stub the EVM client and exercise the workflow handler end-to-end against canned responses; they run on `bun` (must be on `PATH`). Use Bun 1.4: Bun 1.5 fails the workflow compile of `@chainlink/cre-sdk` 1.6.0, which `cre workflow simulate` and `deploy` run.
 
-Generic offchain test helpers (`mockWrite`, `testEvmClient`, `checkUpkeepMock`, `chainSelectorOf`, `encodeCheckUpkeepResult`, `mockLog`, `mockReceipt`) live in [`workflows/shared/offchain/testing/mocks.ts`](workflows/shared/offchain/testing/mocks.ts) and are reusable from any robot's `workflow.test.ts`.
+Generic offchain test helpers (`mockWrite`, `testEvmClient`, `checkUpkeepMock`, `chainSelectorOf`, `encodeCheckUpkeepResult`, `mockLog`, `mockReceipt`, `robotErrorOf`) live in [`workflows/shared/offchain/testing/mocks.ts`](workflows/shared/offchain/testing/mocks.ts) and are reusable from any robot's `workflow.test.ts`.
 
 CI (`.github/workflows/main.yml`) runs the foundry suite (unit + fork tests), and the typecheck and offchain tests of every workflow, on every PR. `secrets.ALCHEMY_API_KEY` must be available to the workflow (typically inherited from the org); CI constructs `RPC_MAINNET` from it for the fork-tests step, which fails hard if the secret is missing. The fork test itself only reads `RPC_MAINNET` — no hardcoded provider.
 
@@ -142,7 +142,7 @@ Deployments use a foundry-managed keystore account. Create one with `cast wallet
 ## Adding a new robot
 
 1. Create `workflows/<robot-name>/`.
-2. `src/` — pick the base with the table above. A robot the forwarder calls directly inherits `WorkflowsBase` (`import {WorkflowsBase} from 'aave-cre/WorkflowsBase.sol';`), or `GasCappedWorkflowsBase` if it should only act below a gas price, implementing `_onReport` and `_checkUpkeep`. Its `I<RobotName>.sol` interface inherits `IWorkflowsBase` (or `IGasCappedWorkflowsBase`). Owner / guardian, rescue, ERC165 and the automation switch come from the base: don't redeclare them. A robot behind a router inherits `ExecutorBase` instead, implementing `_execute`, and its interface inherits `IExecutorBase`.
+2. `src/` — pick the base with the table above. A robot the forwarder calls directly inherits `WorkflowsBase` (`import {WorkflowsBase} from 'aave-cre/WorkflowsBase.sol';`), or `GasCappedWorkflowsBase` if it should only act below a gas price, implementing `_onReport` and `_checkUpkeep`. Its `I<RobotName>.sol` interface inherits `IWorkflowsBase` (or `IGasCappedWorkflowsBase`). Owner / guardian, rescue, ERC165 and the automation pause come from the base: don't redeclare them. A robot behind a router inherits `ExecutorBase` instead, implementing `_execute`, and its interface inherits `IExecutorBase`.
 3. `tests/` — unit tests (mock dependencies) and a `*Fork*` test (filename `<Robot>.fork.t.sol`, contract name ending in `Fork`). The base contracts are tested in `workflows/shared/tests`, so robot tests only cover the robot's own logic.
 4. `scripts/` — a forge deploy script. Stand-alone — robots are NOT part of any v3/v4 deployment / config engine. Take the owner and guardian from `GovernanceOwners.get(block.chainid)`, comment literal arguments such as `address(0)` or `0`, and don't `console.log` what forge already prints.
 5. `offchain/` — the CRE workflow. Required files: `main.ts` (entry point), `workflow.ts` (handler + config schema), `workflow.yaml` (CRE workflow settings, with a `workflow-name` unique to this robot), and `config.staging.json` / `config.production.json`. It needs no `package.json` or `tsconfig.json`: the ones at the repo root cover it. See [`workflows/fee-shares-minter/offchain`](workflows/fee-shares-minter/offchain) for a reference shape. A robot whose workflow is only "call `checkUpkeep`, write `performData` to the receiver" needs no logic of its own: its `workflow.ts` is one `createUpkeepWorkflow({idle, done})` call from `upkeep.ts`, and its tests only cover its config. If its `onReport` only accepts the forwarder, set `forwarder` on each network of its config, so the write is estimated as that address. Otherwise build on the shared helpers rather than copying them: `config.ts` for the config schema (import `configSchema` directly; add a `types.ts` only to extend it with `createConfigSchema(networkSchema.extend({...}))`), `network.ts` (`initCronWorkflow`, `createNetworkHandler`) for the per-network wiring, `checkUpkeep.ts` (`shouldSubmit`, `submitReport`) for the probe and the write, `evm.ts` (`read`, `finalizedBlock`) for other view calls, and `constants.ts` for the write quota and schedules. `submitReport` works for a permissionless `onReport`, and for one pinned to the forwarder by passing `{from: forwarder}`; a job behind a router uses `submitRoutedReport` from `router.ts` instead.
