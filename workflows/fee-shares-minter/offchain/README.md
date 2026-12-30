@@ -4,7 +4,7 @@ Off-chain workflow that drives the [`FeeSharesMinter`](../src/FeeSharesMinter.so
 
 1. Read the hub's asset count.
 2. Call `checkUpkeep` on the robot with every `(hub, assetId)` pair of the hub. It returns the pairs that can be minted now.
-3. If there are any, estimate gas for `onReport` (skip on revert), sign the returned `performData` and call `writeReport(receiver=minter, report)`: one transaction mints them all.
+3. If there are any, sign the returned `performData`, estimate gas for `onReport` and call `writeReport(receiver=minter, report)`: one transaction mints them all. A revert in the estimate, or an estimate above the write gas quota, fails the run.
 4. Read the receipt and log each `MintFeeShares` event.
 
 Because `FeeSharesMinter.onReport` is **permissionless**, no `MailboxCRE` intermediary is needed — the report is delivered directly to the robot.

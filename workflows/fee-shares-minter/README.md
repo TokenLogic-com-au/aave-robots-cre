@@ -21,7 +21,7 @@ fee-shares-minter/
 
 ## On-chain behavior
 
-`FeeSharesMinter` implements [`IAaveCREReceiver`](../shared/src/IAaveCREReceiver.sol) itself. It predates [`WorkflowsBase`](../shared/src/WorkflowsBase.sol), so it declares its own owner / guardian and has no global automation switch. Both entry points take an abi-encoded `HubAssetPair[]`, a list of `(hub, assetId)`:
+`FeeSharesMinter` implements [`IAaveCREReceiver`](../shared/src/IAaveCREReceiver.sol) itself. It predates [`WorkflowsBase`](../shared/src/WorkflowsBase.sol), so it declares its own owner / guardian and has no global automation pause. Both entry points take an abi-encoded `HubAssetPair[]`, a list of `(hub, assetId)`:
 
 - `checkUpkeep(pairs) → (upkeepNeeded, mintablePairs)` — read-only probe used by the off-chain workflow. Returns the pairs that can be minted now.
 - `onReport(metadata, pairs)` — calls `IHub(hub).mintFeeShares(assetId)` for every pair that still passes the conditions, and reverts with `ConditionsNotMet` if none does.

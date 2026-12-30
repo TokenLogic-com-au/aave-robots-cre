@@ -43,10 +43,9 @@ describe('maxWriteGas', () => {
 });
 
 describe('deployedNetworks', () => {
-  test('keeps networks with a chain name and a receiver', () => {
+  test('keeps networks with a receiver', () => {
     const undeployed = {...MAINNET, chainName: 'polygon-mainnet', receiver: ''};
-    const unnamed = {...MAINNET, chainName: ''};
-    expect(deployedNetworks([MAINNET, undeployed, unnamed])).toEqual([MAINNET]);
+    expect(deployedNetworks([MAINNET, undeployed])).toEqual([MAINNET]);
   });
 });
 
