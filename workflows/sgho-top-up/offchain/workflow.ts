@@ -77,8 +77,6 @@ export function runForNetwork(
     {executor, routeId: ROUTE_ID, slotTimestamp: slot, payload: request},
     label,
   );
-  if (!txHash) return 'submit skipped';
-
   const source = `${FUNDING_TYPE[topUp.fundingType]} ${topUp.fundingAddress}`;
   runtime.log(`[${label}] funded ${gho(topUp.amount)} GHO from ${source} | tx=${txHash}`);
   return `funded ${topUp.amount} from ${source}, tx=${txHash}`;

@@ -7,11 +7,16 @@ import {ChainIds} from 'solidity-utils/contracts/utils/ChainHelpers.sol';
 import {GhoEthereum} from 'aave-address-book/GhoEthereum.sol';
 import {AaveV3EthereumLidoAssets} from 'aave-address-book/AaveV3EthereumLido.sol';
 
+import {GovernanceOwners} from '../../shared/scripts/GovernanceOwners.sol';
+
 import {SGhoTopUpExecutor} from '../src/SGhoTopUpExecutor.sol';
 import {IsGhoSteward} from '../src/IsGhoSteward.sol';
 
 // make deploy-sgho-top-up env=Mainnet [dry=1]
 contract DeploySGhoTopUpExecutor is Script {
+  error StewardCannotFund(address steward);
+  error RouterNotDeployed();
+
   /// @dev The `AutomationRouter` on Ethereum, once deployed.
   address public constant ROUTER = address(0);
 
@@ -22,13 +27,13 @@ contract DeploySGhoTopUpExecutor is Script {
   address public constant FUNDING_VAULT = address(0);
 
   function run() external returns (address) {
-    require(block.chainid == ChainIds.MAINNET, 'unsupported chain');
+    require(block.chainid == ChainIds.MAINNET, GovernanceOwners.UnsupportedChain(block.chainid));
     address steward = GhoEthereum.SGHO_STEWARD;
     // The pinned address book has the steward without funding, until the new one is deployed.
     try IsGhoSteward(steward).getMaxFundingAmount() returns (uint256) {} catch {
-      revert('steward cannot fund sGHO');
+      revert StewardCannotFund(steward);
     }
-    require(ROUTER != address(0), 'router not deployed');
+    require(ROUTER != address(0), RouterNotDeployed());
 
     vm.startBroadcast();
     SGhoTopUpExecutor executor = new SGhoTopUpExecutor(

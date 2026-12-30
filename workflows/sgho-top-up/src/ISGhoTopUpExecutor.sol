@@ -4,7 +4,7 @@ pragma solidity ^0.8.0;
 import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
 
 /// @title ISGhoTopUpExecutor
-/// @author Aave Labs
+/// @author TokenLogic
 /// @notice Executor of the `sgho-top-up` route. Keeps sGHO holding what it owes plus
 /// `BUFFER_DAYS` of yield, funding the gap from the Collector through the sGhoSteward, which it
 /// holds `FUNDING_MANAGER_ROLE` on.
