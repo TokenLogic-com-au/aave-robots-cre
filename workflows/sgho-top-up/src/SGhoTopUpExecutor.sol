@@ -13,7 +13,8 @@ import {IsGho, IsGhoSteward} from './IsGhoSteward.sol';
 /// @title SGhoTopUpExecutor
 /// @author TokenLogic
 /// @notice Tops sGHO up to what it owes plus `BUFFER_DAYS` of yield, with Collector funds sent
-/// through the sGhoSteward. Runs the requests the `AutomationRouter` passes on.
+/// through the sGhoSteward, every `FUNDING_INTERVAL` or as soon as it holds less than
+/// `MIN_BUFFER_DAYS` of yield. Runs the requests the `AutomationRouter` passes on.
 /// @dev Holds `FUNDING_MANAGER_ROLE` on the steward and nothing else. The steward enforces the
 /// role, one funding per `MINIMUM_FUNDING_DELAY` and its maximum funding amount. Changing the
 /// configuration takes a new executor, granted the role and set on the route.
@@ -21,7 +22,13 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
   uint256 internal constant DAYS_PER_YEAR = 365;
 
   /// @inheritdoc ISGhoTopUpExecutor
+  uint256 public constant override MIN_BUFFER_DAYS = 2;
+
+  /// @inheritdoc ISGhoTopUpExecutor
   uint256 public constant override MAX_BUFFER_DAYS = 7;
+
+  /// @inheritdoc ISGhoTopUpExecutor
+  uint256 public constant override FUNDING_INTERVAL = 4 days;
 
   /// @inheritdoc ISGhoTopUpExecutor
   address public immutable override STEWARD;
@@ -57,7 +64,10 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
     address fundingVault_
   ) ExecutorBase(router_) {
     require(steward_ != address(0), ZeroAddress());
-    require(bufferDays_ <= MAX_BUFFER_DAYS, InvalidBufferDays(bufferDays_));
+    require(
+      bufferDays_ > MIN_BUFFER_DAYS && bufferDays_ <= MAX_BUFFER_DAYS,
+      InvalidBufferDays(bufferDays_)
+    );
 
     STEWARD = steward_;
     SGHO = IsGhoSteward(steward_).SGHO();
@@ -68,8 +78,9 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
     FUNDING_VAULT = fundingVault_;
   }
 
-  /// @dev The request is built at a finalized block and can arrive late. The pause and the gap
-  /// are checked again here and the amount is capped at the gap, so it cannot overfund.
+  /// @dev The request is built at a finalized block and can arrive late. The pause, the gap and
+  /// the schedule are checked again here and the amount is capped at the gap, so it cannot
+  /// overfund.
   function _execute(bytes calldata payload) internal override {
     FundingRequest memory request = abi.decode(payload, (FundingRequest));
     address source = _sourceOf(request.fundingType);
@@ -79,8 +90,10 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
     );
 
     require(!IsGho(SGHO).paused(), SGhoPaused());
-    uint256 amount = Math.min(request.amount, _gap().amount);
+    TopUp memory topUp = _gap();
+    uint256 amount = Math.min(request.amount, topUp.gap);
     require(amount != 0, NoGap());
+    require(_isDue(topUp), NotDue());
 
     if (request.fundingType == FundingType.GHO) {
       IsGhoSteward(STEWARD).fundSGho(amount);
@@ -116,18 +129,20 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
   function _getTopUp() internal view returns (TopUp memory topUp) {
     topUp = _gap();
     topUp.maxFundingAmount = IsGhoSteward(STEWARD).getMaxFundingAmount();
-    topUp.lastFundingTimestamp = IsGhoSteward(STEWARD).getLastFundingTimestamp();
+    topUp.amount = Math.min(topUp.gap, topUp.maxFundingAmount);
 
     if (IsGho(SGHO).paused()) {
       topUp.status = Status.PAUSED;
-    } else if (topUp.amount == 0) {
+    } else if (topUp.gap == 0) {
       topUp.status = Status.NO_GAP;
+    } else if (topUp.maxFundingAmount == 0) {
+      topUp.status = Status.FUNDING_DISABLED;
     } else if (
       block.timestamp < topUp.lastFundingTimestamp + IsGhoSteward(STEWARD).MINIMUM_FUNDING_DELAY()
     ) {
       topUp.status = Status.FUNDING_DELAY;
-    } else if (topUp.amount > topUp.maxFundingAmount) {
-      topUp.status = Status.ABOVE_MAX_FUNDING;
+    } else if (!_isDue(topUp)) {
+      topUp.status = Status.NOT_DUE;
     } else {
       bool covered;
       (covered, topUp.fundingType, topUp.fundingAddress) = _pickSource(topUp.amount);
@@ -135,18 +150,29 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
     }
   }
 
-  /// @dev `amount = max(0, totalAssets + buffer - ghoBalance)`, with
-  /// `buffer = totalAssets * targetRate / 10_000 * BUFFER_DAYS / 365`.
+  /// @dev `gap = max(0, totalAssets + buffer - ghoBalance)`.
   function _gap() internal view returns (TopUp memory topUp) {
     topUp.totalAssets = IsGho(SGHO).totalAssets();
     topUp.ghoBalance = IERC20(GHO).balanceOf(SGHO);
     topUp.targetRate = IsGho(SGHO).targetRate();
-    topUp.buffer =
-      (topUp.totalAssets * topUp.targetRate * BUFFER_DAYS) /
-      (PercentageMath.PERCENTAGE_FACTOR * DAYS_PER_YEAR);
+    topUp.buffer = _yield(topUp, BUFFER_DAYS);
+    topUp.lastFundingTimestamp = IsGhoSteward(STEWARD).getLastFundingTimestamp();
 
     uint256 target = topUp.totalAssets + topUp.buffer;
-    if (target > topUp.ghoBalance) topUp.amount = target - topUp.ghoBalance;
+    if (target > topUp.ghoBalance) topUp.gap = target - topUp.ghoBalance;
+  }
+
+  function _isDue(TopUp memory topUp) internal view returns (bool) {
+    return
+      block.timestamp >= topUp.lastFundingTimestamp + FUNDING_INTERVAL ||
+      topUp.ghoBalance < topUp.totalAssets + _yield(topUp, MIN_BUFFER_DAYS);
+  }
+
+  /// @dev `totalAssets * targetRate / 10_000 * numDays / 365`.
+  function _yield(TopUp memory topUp, uint256 numDays) internal pure returns (uint256) {
+    return
+      (topUp.totalAssets * topUp.targetRate * numDays) /
+      (PercentageMath.PERCENTAGE_FACTOR * DAYS_PER_YEAR);
   }
 
   /// @dev The first source that covers the whole amount: plain GHO, the aToken, then the vault.

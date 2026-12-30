@@ -13,15 +13,16 @@ import {IsGhoSteward} from '../src/IsGhoSteward.sol';
 import {MockSGho, MockSGhoSteward, MockToken, MockVault} from './helpers/SGhoMocks.sol';
 
 contract SGhoTopUpExecutorTest is Test {
-  uint256 internal constant BUFFER_DAYS = 2;
+  uint256 internal constant BUFFER_DAYS = 7;
   uint256 internal constant MAX_FUNDING = 1_000_000e18;
 
-  // The spec's worked example: owes 100M GHO at 5%, holds 99.99M.
+  // Owes 100M GHO at 5%, holds 99.99M.
   uint256 internal constant OWED = 100_000_000e18;
   uint16 internal constant RATE = 500;
   uint256 internal constant HELD = 99_990_000e18;
-  uint256 internal constant BUFFER = 27_397_260273972602739726;
-  uint256 internal constant TOP_UP = 37_397_260273972602739726;
+  uint256 internal constant BUFFER = 95_890_410958904109589041;
+  uint256 internal constant MIN_BUFFER = 27_397_260273972602739726;
+  uint256 internal constant TOP_UP = 105_890_410958904109589041;
 
   SGhoTopUpExecutor internal executor;
   MockSGhoSteward internal steward;
@@ -57,6 +58,8 @@ contract SGhoTopUpExecutorTest is Test {
     assertEq(executor.GHO(), address(gho), 'GHO');
     assertEq(executor.COLLECTOR(), collector, 'collector');
     assertEq(executor.BUFFER_DAYS(), BUFFER_DAYS, 'buffer days');
+    assertEq(executor.MIN_BUFFER_DAYS(), 2, 'min buffer days');
+    assertEq(executor.FUNDING_INTERVAL(), 4 days, 'funding interval');
     assertEq(executor.FUNDING_A_TOKEN(), address(aToken), 'aToken');
     assertEq(executor.FUNDING_VAULT(), address(vault), 'vault');
   }
@@ -71,28 +74,29 @@ contract SGhoTopUpExecutorTest is Test {
     new SGhoTopUpExecutor(router, address(0), BUFFER_DAYS, address(aToken), address(vault));
   }
 
-  function test_constructor_revertsWith_InvalidBufferDays() public {
+  function test_constructor_revertsWith_InvalidBufferDays_whenAboveTheMax() public {
     vm.expectRevert(abi.encodeWithSelector(ISGhoTopUpExecutor.InvalidBufferDays.selector, 8));
     _deploy(router, 8, address(aToken), address(vault));
   }
 
-  function test_getTopUp_matchesSpecExample() public view {
+  function test_constructor_revertsWith_InvalidBufferDays_whenNotAboveTheMinBuffer() public {
+    vm.expectRevert(abi.encodeWithSelector(ISGhoTopUpExecutor.InvalidBufferDays.selector, 2));
+    _deploy(router, 2, address(aToken), address(vault));
+  }
+
+  function test_getTopUp_returnsTheGapAndItsSource() public view {
     ISGhoTopUpExecutor.TopUp memory topUp = executor.getTopUp();
     assertEq(uint8(topUp.status), uint8(ISGhoTopUpExecutor.Status.READY), 'status');
     assertEq(topUp.totalAssets, OWED, 'owed');
     assertEq(topUp.ghoBalance, HELD, 'held');
     assertEq(topUp.targetRate, RATE, 'rate');
     assertEq(topUp.buffer, BUFFER, 'buffer');
+    assertEq(topUp.gap, TOP_UP, 'gap');
     assertEq(topUp.amount, TOP_UP, 'amount');
     assertEq(topUp.maxFundingAmount, MAX_FUNDING, 'max funding');
     assertEq(topUp.lastFundingTimestamp, 0, 'last funding');
     assertEq(uint8(topUp.fundingType), uint8(ISGhoTopUpExecutor.FundingType.GHO), 'type');
     assertEq(topUp.fundingAddress, address(gho), 'source');
-  }
-
-  function test_getTopUp_withoutBuffer_fundsOnlyWhatIsOwed() public {
-    executor = _deploy(router, 0, address(aToken), address(vault));
-    assertEq(executor.getTopUp().amount, OWED - HELD, 'amount');
   }
 
   function test_getTopUp_noGap_whenHoldingOwedPlusBuffer() public {
@@ -117,9 +121,53 @@ contract SGhoTopUpExecutorTest is Test {
     _assertStatus(ISGhoTopUpExecutor.Status.READY);
   }
 
-  function test_getTopUp_aboveMaxFunding() public {
+  function test_getTopUp_notDue_untilTheFundingInterval() public {
+    deal(address(gho), address(sGho), OWED + MIN_BUFFER);
+    steward.fundSGho(1);
+    vm.warp(block.timestamp + 1 days);
+    _assertStatus(ISGhoTopUpExecutor.Status.NOT_DUE);
+
+    vm.warp(block.timestamp + 3 days - 1);
+    _assertStatus(ISGhoTopUpExecutor.Status.NOT_DUE);
+
+    vm.warp(block.timestamp + 1);
+    _assertStatus(ISGhoTopUpExecutor.Status.READY);
+  }
+
+  function test_getTopUp_dueBeforeTheInterval_whenBelowTheMinBuffer() public {
+    deal(address(gho), address(sGho), OWED + MIN_BUFFER);
+    steward.fundSGho(1);
+    vm.warp(block.timestamp + 1 days);
+    _assertStatus(ISGhoTopUpExecutor.Status.NOT_DUE);
+
+    deal(address(gho), address(sGho), OWED + MIN_BUFFER - 1);
+    _assertStatus(ISGhoTopUpExecutor.Status.READY);
+  }
+
+  function test_getTopUp_minBufferFollowsTheRate() public {
+    deal(address(gho), address(sGho), OWED + MIN_BUFFER);
+    steward.fundSGho(1);
+    vm.warp(block.timestamp + 1 days);
+    _assertStatus(ISGhoTopUpExecutor.Status.NOT_DUE);
+
+    sGho.setTargetRate(RATE + 1);
+    _assertStatus(ISGhoTopUpExecutor.Status.READY);
+  }
+
+  function test_getTopUp_capsTheAmountAtTheMaxFunding() public {
     steward.setMaxFundingAmount(TOP_UP - 1);
-    _assertStatus(ISGhoTopUpExecutor.Status.ABOVE_MAX_FUNDING);
+    // Only the capped amount has to be covered.
+    deal(address(gho), collector, TOP_UP - 1);
+
+    ISGhoTopUpExecutor.TopUp memory topUp = executor.getTopUp();
+    assertEq(uint8(topUp.status), uint8(ISGhoTopUpExecutor.Status.READY), 'status');
+    assertEq(topUp.gap, TOP_UP, 'gap');
+    assertEq(topUp.amount, TOP_UP - 1, 'amount');
+  }
+
+  function test_getTopUp_fundingDisabled_whenTheMaxFundingIsZero() public {
+    steward.setMaxFundingAmount(0);
+    _assertStatus(ISGhoTopUpExecutor.Status.FUNDING_DISABLED);
   }
 
   function test_getTopUp_picksAToken_whenGhoShort() public {
@@ -223,6 +271,15 @@ contract SGhoTopUpExecutorTest is Test {
     bytes memory request = _validRequest();
     deal(address(gho), address(sGho), OWED + BUFFER);
     vm.expectRevert(ISGhoTopUpExecutor.NoGap.selector);
+    _execute(request);
+  }
+
+  function test_execute_revertsWith_NotDue() public {
+    bytes memory request = _validRequest();
+    deal(address(gho), address(sGho), OWED + MIN_BUFFER);
+    steward.fundSGho(1);
+    vm.warp(block.timestamp + 4 days - 1);
+    vm.expectRevert(ISGhoTopUpExecutor.NotDue.selector);
     _execute(request);
   }
 
