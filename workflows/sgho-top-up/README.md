@@ -87,8 +87,8 @@ on Ethereum, so a regular funding lands about four days and six hours after the 
 The steward's maximum is 100,000 GHO per funding. With 205M GHO owed at 4.41% (2026-12-30), a day
 of yield is about 24,750 GHO, so by then the gap is about 105,000. A larger gap is funded up to
 the maximum and the rest is left for the next funding, which comes early if sGHO drops below two
-days of yield. Fundings can then be a day apart, so the maximum covers up to about 100,000 GHO of
-yield a day.
+days of yield. Fundings can then be 30 hours apart (the steward's one-day delay plus the next check),
+so the maximum covers up to about 80,000 GHO of yield a day.
 
 ## Networks
 
