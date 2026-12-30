@@ -18,8 +18,7 @@ sgho-top-up/
 │   ├── SGhoTopUpExecutor.sol           # the executor (ExecutorBase) — holds FUNDING_MANAGER_ROLE
 │   ├── ISGhoTopUpExecutor.sol          # executor interface
 │   ├── IsGho.sol                       # the sGHO views the executor uses
-│   ├── IsGhoSteward.sol                # the sGhoSteward functions the executor uses
-│   └── IATokenPool.sol                 # the aToken view the executor uses
+│   └── IsGhoSteward.sol                # the sGhoSteward functions the executor uses
 ├── tests/
 │   ├── SGhoTopUpExecutor.t.sol         # unit tests (mocked sGHO, steward, pool and tokens)
 │   ├── SGhoTopUpExecutor.fork.t.sol    # fork tests: live sGHO, GHO, Collector and steward
@@ -41,7 +40,7 @@ gap    = max(0, owed + buffer − held)
 amount = min(gap, steward maximum)
 ```
 
-`getTopUp()` returns the `amount`, the type of the source and its address. The amount is zero when
+`getTopUp()` returns the `amount` and the address of the source. The amount is zero when
 no top-up is due:
 
 - sGHO is paused;
@@ -52,11 +51,11 @@ no top-up is due:
 - less than the funding interval (4 days) has passed since the last funding and sGHO holds at
   least the min buffer days (2) of yield.
 
-The source is the first that covers the whole `amount`: the Collector's plain GHO, then
-`FUNDING_A_TOKEN` (the Collector's balance, capped by the GHO its pool has available), then
-`FUNDING_VAULT` (`maxWithdraw` of the Collector). Sources are not combined, since the steward
-allows one funding a day and each takes a single source. If a top-up is due and no source covers
-it, the amount is returned with a zero source.
+The source is the first that covers the whole `amount` above its floor: the Collector's plain GHO,
+then `FUNDING_A_TOKEN` (the Collector's balance, capped by the GHO its pool has available, and
+skipped while GHO is paused in the pool), then `FUNDING_VAULT` (`maxWithdraw` of the Collector).
+Sources are not combined, since the steward allows one funding a day and each takes a single source.
+If a top-up is due and no source covers it, the amount is returned with a zero source.
 
 `execute(payload)`, only from `ROUTER`, ignores the payload: it computes the top-up again and
 funds it through `fundSGho`, `fundSGhoFromAToken` or `fundSGhoFromVault`. It reverts with
@@ -75,13 +74,15 @@ computes, which reverts unless one is due. Each top-up is at most the steward's
 
 ### Configuration
 
-The owner, Aave governance, can change when and how much the job funds:
+The owner, Aave governance, can change when and how much the job funds, and what it leaves in the
+Collector:
 
-| Setter               | Initial value | Bounds                                  |
-| -------------------- | ------------- | --------------------------------------- |
-| `setBufferDays`      | 7             | above the min buffer days, at most 7    |
-| `setMinBufferDays`   | 2             | at least 1, below the buffer days       |
-| `setFundingInterval` | 4 days        | between 1 day and 7 days, both included |
+| Setter               | Initial value     | Bounds                                       |
+| -------------------- | ----------------- | -------------------------------------------- |
+| `setBufferDays`      | 7                 | above the min buffer days, at most 7         |
+| `setMinBufferDays`   | 2                 | at least 1, below the buffer days            |
+| `setFundingInterval` | 4 days            | between 1 day and 7 days, both included      |
+| `setCollectorFloor`  | 0 for each source | any amount, for GHO, the aToken or the vault |
 
 Each one emits an event and reverts if the value is out of bounds or already set. None of them
 can send GHO anywhere but sGHO or go over the steward's limits.
@@ -120,7 +121,12 @@ As of 2026-12-30:
 1. The `AutomationRouter` on Ethereum is not deployed; set `ROUTER` in the deploy script once it
    is.
 2. Governance grants the executor `FUNDING_MANAGER_ROLE` on the steward, and sets the route on the
-   router once the workflow is registered:
+   router once the workflow is registered.
+3. Governance sets the floors of the Collector with `setCollectorFloor`. The treasury rule for GHO is
+   the larger of 70,000 GHO and the Umbrella rewards allowance (about 38,000 GHO) plus 1,000, so
+   70,000 today.
+
+The route:
 
 | `setRoute` argument | Value                                                                        |
 | ------------------- | ---------------------------------------------------------------------------- |
@@ -140,11 +146,11 @@ RPC_MAINNET=... forge test --match-path 'workflows/sgho-top-up/tests/*.fork.t.so
 make test-offchain-sgho-top-up                                                                  # CRE workflow (bun)
 ```
 
-The fork test checks `getTopUp` against the formula on live sGHO, the fallback to the aToken
-when the Collector's plain GHO falls short, a report delivered through the router with
-production metadata, that the vault of Aave V4 covers a top-up once the Collector holds shares, and
-that top-ups come every four days, or earlier and capped at the steward's maximum when sGHO runs
-low.
+The fork test checks `getTopUp` against the formula on live sGHO, the fallback to the aToken when
+the Collector's plain GHO falls short, a report delivered through the router with production
+metadata, that the vault of Aave V4 covers a top-up once the Collector holds shares, also while GHO
+is paused in Aave V3, that the floor of the Collector is respected, and that top-ups come every four
+days, or earlier and capped at the steward's maximum when sGHO runs low.
 
 ## Deploying
 

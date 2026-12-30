@@ -99,7 +99,7 @@ export function runForNetwork(
 
   const executor = network.receiver;
   const blockNumber = finalizedBlock(runtime, evmClient);
-  const [amount, , source] = read(runtime, evmClient, {
+  const [amount, source] = read(runtime, evmClient, {
     abi: ISGhoTopUpExecutorABI,
     address: executor,
     functionName: 'getTopUp',

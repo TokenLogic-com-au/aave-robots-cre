@@ -7,10 +7,11 @@ import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
 
 import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
 
+import {MockToken} from '../../shared/tests/mocks/MockToken.sol';
 import {SGhoTopUpExecutor} from '../src/SGhoTopUpExecutor.sol';
 import {ISGhoTopUpExecutor} from '../src/ISGhoTopUpExecutor.sol';
 import {IsGhoSteward} from '../src/IsGhoSteward.sol';
-import {MockAToken, MockPool, MockSGho, MockSGhoSteward, MockToken, MockVault} from './mocks/SGhoMocks.sol';
+import {MockAToken, MockPool, MockSGho, MockSGhoSteward, MockVault} from './mocks/SGhoMocks.sol';
 
 contract SGhoTopUpExecutorTest is Test {
   uint256 internal constant BUFFER_DAYS = 7;
@@ -43,7 +44,7 @@ contract SGhoTopUpExecutorTest is Test {
   function setUp() public {
     vm.warp(30 days);
 
-    gho = new MockToken('GHO');
+    gho = new MockToken();
     pool = new MockPool();
     aToken = new MockAToken(address(pool));
     pool.setReserveAToken(address(gho), address(aToken));
@@ -162,11 +163,7 @@ contract SGhoTopUpExecutorTest is Test {
     vm.prank(owner);
     executor.setBufferDays(3);
     // Three days of yield: OWED * 5% * 3 / 365.
-    _assertTopUp(
-      OWED + 41_095_890410958904109589 - HELD,
-      ISGhoTopUpExecutor.FundingType.GHO,
-      address(gho)
-    );
+    _assertTopUp(OWED + 41_095_890410958904109589 - HELD, address(gho));
   }
 
   function test_setBufferDays_revertsWith_OwnableUnauthorizedAccount() public {
@@ -207,7 +204,7 @@ contract SGhoTopUpExecutorTest is Test {
 
     vm.prank(owner);
     executor.setMinBufferDays(3);
-    _assertTopUp(BUFFER - MIN_BUFFER, ISGhoTopUpExecutor.FundingType.GHO, address(gho));
+    _assertTopUp(BUFFER - MIN_BUFFER, address(gho));
   }
 
   function test_setMinBufferDays_revertsWith_OwnableUnauthorizedAccount() public {
@@ -249,7 +246,7 @@ contract SGhoTopUpExecutorTest is Test {
     skip(2 days - 1);
     _assertNoTopUp();
     skip(1);
-    _assertTopUp(BUFFER - MIN_BUFFER, ISGhoTopUpExecutor.FundingType.GHO, address(gho));
+    _assertTopUp(BUFFER - MIN_BUFFER, address(gho));
   }
 
   function test_setFundingInterval_revertsWith_OwnableUnauthorizedAccount() public {
@@ -271,8 +268,40 @@ contract SGhoTopUpExecutorTest is Test {
     executor.setFundingInterval(FUNDING_INTERVAL);
   }
 
+  function test_setCollectorFloor() public {
+    address[3] memory sources = [address(gho), address(aToken), address(vault)];
+    vm.startPrank(owner);
+    for (uint256 i = 0; i < sources.length; i++) {
+      assertEq(executor.getCollectorFloor(sources[i]), 0, 'initial floor');
+      vm.expectEmit(address(executor));
+      emit ISGhoTopUpExecutor.CollectorFloorSet(sources[i], i + 1);
+      executor.setCollectorFloor(sources[i], i + 1);
+    }
+    for (uint256 i = 0; i < sources.length; i++) {
+      assertEq(executor.getCollectorFloor(sources[i]), i + 1, 'floor');
+    }
+  }
+
+  function test_setCollectorFloor_revertsWith_OwnableUnauthorizedAccount() public {
+    _expectUnauthorized();
+    executor.setCollectorFloor(address(gho), 1);
+  }
+
+  function test_fuzz_setCollectorFloor_revertsWith_InvalidFundingSource(address source) public {
+    vm.assume(source != address(gho) && source != address(aToken) && source != address(vault));
+    vm.prank(owner);
+    vm.expectRevert(ISGhoTopUpExecutor.InvalidFundingSource.selector);
+    executor.setCollectorFloor(source, 1);
+  }
+
+  function test_setCollectorFloor_revertsWith_CollectorFloorUnchanged() public {
+    vm.prank(owner);
+    vm.expectRevert(ISGhoTopUpExecutor.CollectorFloorUnchanged.selector);
+    executor.setCollectorFloor(address(gho), 0);
+  }
+
   function test_getTopUp() public view {
-    _assertTopUp(TOP_UP, ISGhoTopUpExecutor.FundingType.GHO, address(gho));
+    _assertTopUp(TOP_UP, address(gho));
   }
 
   function test_getTopUp_isZero_whenSGhoIsPaused() public {
@@ -285,7 +314,7 @@ contract SGhoTopUpExecutorTest is Test {
     _assertNoTopUp();
 
     deal(address(gho), address(sGho), OWED + BUFFER - 1);
-    _assertTopUp(1, ISGhoTopUpExecutor.FundingType.GHO, address(gho));
+    _assertTopUp(1, address(gho));
   }
 
   function test_getTopUp_isZero_untilTheMinimumFundingDelay() public {
@@ -294,7 +323,7 @@ contract SGhoTopUpExecutorTest is Test {
     _assertNoTopUp();
 
     skip(1);
-    _assertTopUp(TOP_UP, ISGhoTopUpExecutor.FundingType.GHO, address(gho));
+    _assertTopUp(TOP_UP, address(gho));
   }
 
   function test_getTopUp_isZero_untilTheFundingInterval() public {
@@ -305,7 +334,7 @@ contract SGhoTopUpExecutorTest is Test {
     _assertNoTopUp();
 
     skip(1);
-    _assertTopUp(BUFFER - MIN_BUFFER, ISGhoTopUpExecutor.FundingType.GHO, address(gho));
+    _assertTopUp(BUFFER - MIN_BUFFER, address(gho));
   }
 
   function test_getTopUp_isDueBeforeTheFundingInterval_whenBelowMinBufferDays() public {
@@ -317,12 +346,12 @@ contract SGhoTopUpExecutorTest is Test {
     _assertNoTopUp();
 
     deal(address(gho), address(sGho), OWED + MIN_BUFFER - 1);
-    _assertTopUp(BUFFER - MIN_BUFFER + 1, ISGhoTopUpExecutor.FundingType.GHO, address(gho));
+    _assertTopUp(BUFFER - MIN_BUFFER + 1, address(gho));
   }
 
   function test_getTopUp_capsTheAmountAtTheMaxFundingAmount() public {
     steward.setMaxFundingAmount(TOP_UP - 1);
-    _assertTopUp(TOP_UP - 1, ISGhoTopUpExecutor.FundingType.GHO, address(gho));
+    _assertTopUp(TOP_UP - 1, address(gho));
   }
 
   function test_getTopUp_isZero_whenTheMaxFundingAmountIsZero() public {
@@ -334,28 +363,74 @@ contract SGhoTopUpExecutorTest is Test {
     deal(address(gho), collector, TOP_UP - 1);
     _fundAToken(TOP_UP, TOP_UP);
     vault.setMaxWithdraw(collector, TOP_UP);
-    _assertTopUp(TOP_UP, ISGhoTopUpExecutor.FundingType.A_TOKEN, address(aToken));
+    _assertTopUp(TOP_UP, address(aToken));
   }
 
   function test_getTopUp_usesTheVault_whenTheATokenIsShort() public {
     deal(address(gho), collector, 0);
     _fundAToken(TOP_UP - 1, TOP_UP);
     vault.setMaxWithdraw(collector, TOP_UP);
-    _assertTopUp(TOP_UP, ISGhoTopUpExecutor.FundingType.VAULT, address(vault));
+    _assertTopUp(TOP_UP, address(vault));
   }
 
   function test_getTopUp_usesTheVault_whenThePoolLacksLiquidity() public {
     deal(address(gho), collector, 0);
     _fundAToken(TOP_UP, TOP_UP - 1);
     vault.setMaxWithdraw(collector, TOP_UP);
-    _assertTopUp(TOP_UP, ISGhoTopUpExecutor.FundingType.VAULT, address(vault));
+    _assertTopUp(TOP_UP, address(vault));
+  }
+
+  function test_getTopUp_usesTheVault_whenThePoolIsPaused() public {
+    deal(address(gho), collector, 0);
+    _fundAToken(TOP_UP, TOP_UP);
+    vault.setMaxWithdraw(collector, TOP_UP);
+    _assertTopUp(TOP_UP, address(aToken));
+
+    pool.setPaused(address(gho), true);
+    _assertTopUp(TOP_UP, address(vault));
+  }
+
+  function test_getTopUp_leavesTheFloorOfTheGho() public {
+    _setFloor(address(gho), 70_000e18);
+    deal(address(gho), collector, TOP_UP + 70_000e18);
+    _assertTopUp(TOP_UP, address(gho));
+
+    deal(address(gho), collector, TOP_UP + 70_000e18 - 1);
+    _assertTopUp(TOP_UP, address(0));
+  }
+
+  function test_getTopUp_leavesTheFloorOfTheAToken() public {
+    _setFloor(address(aToken), 70_000e18);
+    deal(address(gho), collector, 0);
+    _fundAToken(TOP_UP + 70_000e18, TOP_UP);
+    _assertTopUp(TOP_UP, address(aToken));
+
+    _fundAToken(TOP_UP + 70_000e18 - 1, TOP_UP);
+    _assertTopUp(TOP_UP, address(0));
+  }
+
+  function test_getTopUp_leavesTheFloorOfTheVault() public {
+    _setFloor(address(vault), 70_000e18);
+    deal(address(gho), collector, 0);
+    vault.setMaxWithdraw(collector, TOP_UP + 70_000e18);
+    _assertTopUp(TOP_UP, address(vault));
+
+    vault.setMaxWithdraw(collector, TOP_UP + 70_000e18 - 1);
+    _assertTopUp(TOP_UP, address(0));
+  }
+
+  function test_fuzz_getTopUp_skipsASourceBelowItsFloor(uint256 floor) public {
+    floor = bound(floor, 1, type(uint256).max);
+    _setFloor(address(gho), floor);
+    vault.setMaxWithdraw(collector, TOP_UP);
+    _assertTopUp(TOP_UP, address(vault));
   }
 
   function test_getTopUp_hasNoSource_whenNoneCoversTheAmount() public {
     deal(address(gho), collector, TOP_UP - 1);
     _fundAToken(TOP_UP - 1, TOP_UP);
     vault.setMaxWithdraw(collector, TOP_UP - 1);
-    _assertTopUp(TOP_UP, ISGhoTopUpExecutor.FundingType.GHO, address(0));
+    _assertTopUp(TOP_UP, address(0));
   }
 
   function test_fuzz_getTopUp(uint256 owed, uint16 rate, uint256 held, uint256 maxFunding) public {
@@ -374,7 +449,7 @@ contract SGhoTopUpExecutorTest is Test {
     uint256 expected = target > held ? target - held : 0;
     if (expected > maxFunding) expected = maxFunding;
 
-    (uint256 amount, , address source) = executor.getTopUp();
+    (uint256 amount, address source) = executor.getTopUp();
     assertEq(amount, expected, 'amount');
     assertEq(source, expected == 0 ? address(0) : address(gho), 'source');
   }
@@ -450,6 +525,11 @@ contract SGhoTopUpExecutorTest is Test {
     executor.execute(payload);
   }
 
+  function _setFloor(address source, uint256 floor) internal {
+    vm.prank(owner);
+    executor.setCollectorFloor(source, floor);
+  }
+
   /// @dev Gives the Collector aTokens and the pool GHO to withdraw.
   function _fundAToken(uint256 collectorBalance, uint256 poolLiquidity) internal {
     deal(address(aToken), collector, collectorBalance);
@@ -457,18 +537,12 @@ contract SGhoTopUpExecutorTest is Test {
   }
 
   function _assertNoTopUp() internal view {
-    _assertTopUp(0, ISGhoTopUpExecutor.FundingType.GHO, address(0));
+    _assertTopUp(0, address(0));
   }
 
-  function _assertTopUp(
-    uint256 expectedAmount,
-    ISGhoTopUpExecutor.FundingType expectedFundingType,
-    address expectedSource
-  ) internal view {
-    (uint256 amount, ISGhoTopUpExecutor.FundingType fundingType, address source) = executor
-      .getTopUp();
+  function _assertTopUp(uint256 expectedAmount, address expectedSource) internal view {
+    (uint256 amount, address source) = executor.getTopUp();
     assertEq(amount, expectedAmount, 'amount');
-    assertEq(uint8(fundingType), uint8(expectedFundingType), 'funding type');
     assertEq(source, expectedSource, 'source');
   }
 }

@@ -7,6 +7,7 @@ import {IAccessControl} from 'openzeppelin-contracts/contracts/access/IAccessCon
 import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {AaveV3Ethereum} from 'aave-address-book/AaveV3Ethereum.sol';
+import {AaveV3EthereumLido} from 'aave-address-book/AaveV3EthereumLido.sol';
 import {GhoEthereum} from 'aave-address-book/GhoEthereum.sol';
 import {GovernanceV3Ethereum} from 'aave-address-book/GovernanceV3Ethereum.sol';
 
@@ -14,7 +15,6 @@ import {AutomationRouter} from '../../automation-router/src/AutomationRouter.sol
 import {DeployAutomationRouter} from '../../automation-router/scripts/DeployAutomationRouter.s.sol';
 
 import {SGhoTopUpExecutor} from '../src/SGhoTopUpExecutor.sol';
-import {ISGhoTopUpExecutor} from '../src/ISGhoTopUpExecutor.sol';
 import {IsGho} from '../src/IsGho.sol';
 import {IsGhoSteward} from '../src/IsGhoSteward.sol';
 import {DeploySGhoTopUpExecutor} from '../scripts/DeploySGhoTopUpExecutor.s.sol';
@@ -51,6 +51,7 @@ contract SGhoTopUpExecutorFork is Test {
     router = new AutomationRouter(
       forwarder,
       routerScript.ETHEREUM_CHAIN_SELECTOR(),
+      COLLECTOR,
       address(this),
       address(this)
     );
@@ -97,31 +98,28 @@ contract SGhoTopUpExecutorFork is Test {
     uint256 held = IERC20(GHO).balanceOf(SGHO);
     uint256 buffer = (owed * IsGho(SGHO).targetRate() * script.BUFFER_DAYS()) / (10_000 * 365);
 
-    (uint256 amount, , ) = executor.getTopUp();
+    (uint256 amount, ) = executor.getTopUp();
     assertGt(amount, 0, 'no top-up due');
     assertEq(amount, owed + buffer - held, 'amount');
   }
 
   /// At the fork block the Collector's plain GHO does not cover the top-up, so the aToken does.
   function test_getTopUp_fallsBackToTheAToken() public view {
-    (uint256 amount, ISGhoTopUpExecutor.FundingType fundingType, address source) = executor
-      .getTopUp();
+    (uint256 amount, address source) = executor.getTopUp();
     assertLt(IERC20(GHO).balanceOf(COLLECTOR), amount, 'collector GHO covers the top-up');
-    assertEq(uint8(fundingType), uint8(ISGhoTopUpExecutor.FundingType.A_TOKEN), 'type');
     assertEq(source, script.FUNDING_A_TOKEN(), 'source');
   }
 
   function test_getTopUp_usesPlainGho_whenTheCollectorCoversIt() public {
-    (uint256 amount, , ) = executor.getTopUp();
+    (uint256 amount, ) = executor.getTopUp();
     deal(GHO, COLLECTOR, amount);
 
-    (, ISGhoTopUpExecutor.FundingType fundingType, address source) = executor.getTopUp();
-    assertEq(uint8(fundingType), uint8(ISGhoTopUpExecutor.FundingType.GHO), 'type');
+    (, address source) = executor.getTopUp();
     assertEq(source, GHO, 'source');
   }
 
   function test_router_fundsSGhoFromTheCollector() public {
-    (uint256 amount, , ) = executor.getTopUp();
+    (uint256 amount, ) = executor.getTopUp();
     uint256 held = IERC20(GHO).balanceOf(SGHO);
     uint256 collectorATokens = IERC20(script.FUNDING_A_TOKEN()).balanceOf(COLLECTOR);
 
@@ -140,29 +138,36 @@ contract SGhoTopUpExecutorFork is Test {
   /// The Collector holds no shares of the Aave V4 vault yet: with some, and without aTokens, the
   /// vault covers the top-up.
   function test_router_fundsSGhoFromTheV4Vault() public {
-    IERC4626 vault = IERC4626(script.FUNDING_VAULT());
+    _giveVaultSharesToTheCollector();
     IERC20 aToken = IERC20(script.FUNDING_A_TOKEN());
-    // Within the 125,000 GHO add cap of the vault.
-    uint256 deposit = 120_000e18;
-    deal(GHO, address(this), deposit);
-    IERC20(GHO).approve(address(vault), deposit);
-    vault.deposit(deposit, COLLECTOR);
     uint256 aTokenBalance = aToken.balanceOf(COLLECTOR);
     vm.prank(COLLECTOR);
     aToken.transfer(address(this), aTokenBalance);
 
-    (uint256 amount, ISGhoTopUpExecutor.FundingType fundingType, address source) = executor
-      .getTopUp();
-    assertEq(uint8(fundingType), uint8(ISGhoTopUpExecutor.FundingType.VAULT), 'type');
-    assertEq(source, address(vault), 'source');
-    uint256 held = IERC20(GHO).balanceOf(SGHO);
-    uint256 withdrawable = vault.maxWithdraw(COLLECTOR);
+    _assertFundsFromTheVault();
+  }
 
-    _deliver();
+  function test_router_fundsSGhoFromTheV4Vault_whenGhoIsPausedInV3() public {
+    _giveVaultSharesToTheCollector();
+    (, address source) = executor.getTopUp();
+    assertEq(source, script.FUNDING_A_TOKEN(), 'source before the pause');
 
-    assertEq(IERC20(GHO).balanceOf(SGHO), held + amount, 'sGHO balance');
-    assertApproxEqAbs(vault.maxWithdraw(COLLECTOR), withdrawable - amount, 2, 'collector shares');
-    _assertNoTopUp();
+    vm.prank(GovernanceV3Ethereum.EXECUTOR_LVL_1);
+    AaveV3EthereumLido.POOL_CONFIGURATOR.setReservePause(GHO, true);
+
+    _assertFundsFromTheVault();
+  }
+
+  function test_getTopUp_leavesTheFloorInTheCollector() public {
+    (uint256 amount, ) = executor.getTopUp();
+    deal(GHO, COLLECTOR, amount + 70_000e18 - 1);
+    (, address source) = executor.getTopUp();
+    assertEq(source, GHO, 'source without a floor');
+
+    vm.prank(GovernanceV3Ethereum.EXECUTOR_LVL_1);
+    executor.setCollectorFloor(GHO, 70_000e18);
+    (, source) = executor.getTopUp();
+    assertEq(source, script.FUNDING_A_TOKEN(), 'source with a floor');
   }
 
   /// Four days of yield are close to the steward's maximum, so the amount may be capped.
@@ -175,7 +180,7 @@ contract SGhoTopUpExecutorFork is Test {
     _assertNoTopUp();
     vm.warp(block.timestamp + 1);
 
-    (uint256 amount, , ) = executor.getTopUp();
+    (uint256 amount, ) = executor.getTopUp();
     uint256 held = IERC20(GHO).balanceOf(SGHO);
     uint256 dayOfYield = (IsGho(SGHO).totalAssets() * IsGho(SGHO).targetRate()) / (10_000 * 365);
     assertLe(amount, steward.getMaxFundingAmount(), 'amount above the maximum');
@@ -195,7 +200,7 @@ contract SGhoTopUpExecutorFork is Test {
 
     uint256 held = IsGho(SGHO).totalAssets();
     deal(GHO, SGHO, held);
-    (uint256 amount, , ) = executor.getTopUp();
+    (uint256 amount, ) = executor.getTopUp();
     assertEq(amount, steward.getMaxFundingAmount(), 'amount');
 
     _deliver();
@@ -207,7 +212,7 @@ contract SGhoTopUpExecutorFork is Test {
   function test_topUp_keepsSGhoCovered_overAMonth() public {
     uint256 fundings;
     for (uint256 i = 0; i < 30 * 4; i++) {
-      (uint256 amount, , ) = executor.getTopUp();
+      (uint256 amount, ) = executor.getTopUp();
       vm.warp(block.timestamp + FINALITY_LAG);
       if (amount != 0) {
         _deliver();
@@ -218,6 +223,28 @@ contract SGhoTopUpExecutorFork is Test {
     }
     assertGe(fundings, 7, 'too few fundings');
     assertLe(fundings, 9, 'too many fundings');
+  }
+
+  /// Deposits for the Collector, within the 125,000 GHO add cap of the vault.
+  function _giveVaultSharesToTheCollector() internal {
+    IERC4626 vault = IERC4626(script.FUNDING_VAULT());
+    deal(GHO, address(this), 120_000e18);
+    IERC20(GHO).approve(address(vault), 120_000e18);
+    vault.deposit(120_000e18, COLLECTOR);
+  }
+
+  function _assertFundsFromTheVault() internal {
+    IERC4626 vault = IERC4626(script.FUNDING_VAULT());
+    (uint256 amount, address source) = executor.getTopUp();
+    assertEq(source, address(vault), 'source');
+    uint256 held = IERC20(GHO).balanceOf(SGHO);
+    uint256 withdrawable = vault.maxWithdraw(COLLECTOR);
+
+    _deliver();
+
+    assertEq(IERC20(GHO).balanceOf(SGHO), held + amount, 'sGHO balance');
+    assertApproxEqAbs(vault.maxWithdraw(COLLECTOR), withdrawable - amount, 2, 'collector shares');
+    _assertNoTopUp();
   }
 
   /// Delivers a report with an empty payload, the way the workflow signs it, with production
@@ -237,7 +264,7 @@ contract SGhoTopUpExecutorFork is Test {
   }
 
   function _assertNoTopUp() internal view {
-    (uint256 amount, , ) = executor.getTopUp();
+    (uint256 amount, ) = executor.getTopUp();
     assertEq(amount, 0, 'top-up due');
   }
 }

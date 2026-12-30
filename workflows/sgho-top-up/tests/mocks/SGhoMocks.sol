@@ -2,14 +2,15 @@
 pragma solidity 0.8.28;
 
 import {ERC20} from 'openzeppelin-contracts/contracts/token/ERC20/ERC20.sol';
+import {ReserveConfiguration} from 'aave-v3-origin/contracts/protocol/libraries/configuration/ReserveConfiguration.sol';
+import {DataTypes} from 'aave-v3-origin/contracts/protocol/libraries/types/DataTypes.sol';
 
-contract MockToken is ERC20 {
-  constructor(string memory symbol) ERC20(symbol, symbol) {}
-}
-
-/// @dev A pool that only reports the aToken of a reserve and the amount it has available to
-/// withdraw.
+/// @dev A pool that only reports the aToken of a reserve, whether it is paused and the amount it
+/// has available to withdraw.
 contract MockPool {
+  using ReserveConfiguration for DataTypes.ReserveConfigurationMap;
+
+  mapping(address asset => DataTypes.ReserveConfigurationMap) internal _configurations;
   mapping(address asset => address) public getReserveAToken;
   mapping(address asset => uint128) public getVirtualUnderlyingBalance;
 
@@ -19,6 +20,18 @@ contract MockPool {
 
   function setVirtualUnderlyingBalance(address asset, uint128 balance) external {
     getVirtualUnderlyingBalance[asset] = balance;
+  }
+
+  function setPaused(address asset, bool paused) external {
+    DataTypes.ReserveConfigurationMap memory configuration = _configurations[asset];
+    configuration.setPaused(paused);
+    _configurations[asset] = configuration;
+  }
+
+  function getConfiguration(
+    address asset
+  ) external view returns (DataTypes.ReserveConfigurationMap memory) {
+    return _configurations[asset];
   }
 }
 

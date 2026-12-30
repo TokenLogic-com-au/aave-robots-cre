@@ -5,13 +5,15 @@ import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {Math} from 'openzeppelin-contracts/contracts/utils/math/Math.sol';
+import {IAToken} from 'aave-v3-origin/contracts/extensions/stata-token/interfaces/IAToken.sol';
 import {IPool} from 'aave-v3-origin/contracts/interfaces/IPool.sol';
+import {ReserveConfiguration} from 'aave-v3-origin/contracts/protocol/libraries/configuration/ReserveConfiguration.sol';
+import {DataTypes} from 'aave-v3-origin/contracts/protocol/libraries/types/DataTypes.sol';
 
 import {ExecutorBase} from 'aave-cre/ExecutorBase.sol';
 import {ISGhoTopUpExecutor} from './ISGhoTopUpExecutor.sol';
 import {IsGho} from './IsGho.sol';
 import {IsGhoSteward} from './IsGhoSteward.sol';
-import {IATokenPool} from './IATokenPool.sol';
 
 /// @title SGhoTopUpExecutor
 /// @author TokenLogic
@@ -22,9 +24,11 @@ import {IATokenPool} from './IATokenPool.sol';
 /// a top-up are computed here when the router calls `execute`: the payload of the report is
 /// ignored, so the workflow can only trigger a top-up, not shape it. The steward enforces the
 /// role, its minimum funding delay and its maximum funding amount. The owner sets the buffer days,
-/// the min buffer days and the funding interval, within bounds. Changing the steward or a source
+/// the min buffer days and the funding interval, within bounds, and the floors of the Collector. Changing the steward or a source
 /// takes a new executor, granted the role and set on the route.
 contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
+  using ReserveConfiguration for DataTypes.ReserveConfigurationMap;
+
   /// @dev The number of days the annual rate of sGHO is spread over.
   uint256 internal constant DAYS_PER_YEAR = 365;
 
@@ -61,6 +65,7 @@ contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
   uint256 internal _bufferDays;
   uint256 internal _minBufferDays;
   uint256 internal _fundingInterval;
+  mapping(address source => uint256 floor) internal _collectorFloors;
 
   /// @param router_ The address of the router allowed to call `execute`.
   /// @param steward_ The address of the sGhoSteward the executor holds `FUNDING_MANAGER_ROLE` on.
@@ -92,7 +97,7 @@ contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
     // The checks the steward makes on a funding source, made here so that a wrong one fails the
     // deployment and not every top-up.
     require(
-      IPool(IATokenPool(fundingAToken_).POOL()).getReserveAToken(gho) == fundingAToken_,
+      IPool(IAToken(fundingAToken_).POOL()).getReserveAToken(gho) == fundingAToken_,
       InvalidFundingSource()
     );
     require(
@@ -128,11 +133,19 @@ contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
   }
 
   /// @inheritdoc ISGhoTopUpExecutor
-  function getTopUp()
-    external
-    view
-    returns (uint256 amount, FundingType fundingType, address source)
-  {
+  function setCollectorFloor(address source, uint256 floor) external onlyOwner {
+    require(
+      source == GHO || source == FUNDING_A_TOKEN || source == FUNDING_VAULT,
+      InvalidFundingSource()
+    );
+    require(floor != _collectorFloors[source], CollectorFloorUnchanged());
+    _collectorFloors[source] = floor;
+
+    emit CollectorFloorSet(source, floor);
+  }
+
+  /// @inheritdoc ISGhoTopUpExecutor
+  function getTopUp() external view returns (uint256 amount, address source) {
     return _getTopUp();
   }
 
@@ -151,17 +164,22 @@ contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
     return _fundingInterval;
   }
 
+  /// @inheritdoc ISGhoTopUpExecutor
+  function getCollectorFloor(address source) external view returns (uint256) {
+    return _collectorFloors[source];
+  }
+
   /// @dev Funds sGHO with the top-up due at execution. The payload is ignored.
   function _execute(bytes calldata) internal override {
-    (uint256 amount, FundingType fundingType, address source) = _getTopUp();
+    (uint256 amount, address source) = _getTopUp();
     require(amount != 0, NoTopUpDue());
     require(source != address(0), InsufficientFunds());
 
-    if (fundingType == FundingType.GHO) {
+    if (source == GHO) {
       IsGhoSteward(STEWARD).fundSGho(amount);
-    } else if (fundingType == FundingType.A_TOKEN) {
+    } else if (source == FUNDING_A_TOKEN) {
       IsGhoSteward(STEWARD).fundSGhoFromAToken(source, amount);
-    } else if (fundingType == FundingType.VAULT) {
+    } else {
       IsGhoSteward(STEWARD).fundSGhoFromVault(source, amount);
     }
   }
@@ -201,59 +219,64 @@ contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
 
   /// @dev Returns the top-up due now and the source that covers it.
   /// @return amount The amount of GHO to fund sGHO with, zero if no top-up is due.
-  /// @return fundingType The type of the source.
   /// @return source The address of the source, zero if no source covers the amount.
-  function _getTopUp()
-    internal
-    view
-    returns (uint256 amount, FundingType fundingType, address source)
-  {
-    if (IsGho(SGHO).paused()) return (0, FundingType.GHO, address(0));
+  function _getTopUp() internal view returns (uint256 amount, address source) {
+    if (IsGho(SGHO).paused()) return (0, address(0));
 
     uint256 totalAssets = IsGho(SGHO).totalAssets();
     uint256 ghoBalance = IERC20(GHO).balanceOf(SGHO);
     uint256 targetRate = IsGho(SGHO).targetRate();
 
     uint256 targetBalance = totalAssets + _yield(totalAssets, targetRate, _bufferDays);
-    if (ghoBalance >= targetBalance) return (0, FundingType.GHO, address(0));
+    if (ghoBalance >= targetBalance) return (0, address(0));
 
     uint256 lastFunding = IsGhoSteward(STEWARD).getLastFundingTimestamp();
     if (block.timestamp < lastFunding + IsGhoSteward(STEWARD).MINIMUM_FUNDING_DELAY()) {
-      return (0, FundingType.GHO, address(0));
+      return (0, address(0));
     }
     // Due every funding interval, or earlier once sGHO holds less than the min buffer days of yield.
     if (
       block.timestamp < lastFunding + _fundingInterval &&
       ghoBalance >= totalAssets + _yield(totalAssets, targetRate, _minBufferDays)
     ) {
-      return (0, FundingType.GHO, address(0));
+      return (0, address(0));
     }
 
     amount = Math.min(targetBalance - ghoBalance, IsGhoSteward(STEWARD).getMaxFundingAmount());
-    if (amount == 0) return (0, FundingType.GHO, address(0));
+    if (amount == 0) return (0, address(0));
 
-    (fundingType, source) = _getSource(amount);
+    source = _getSource(amount);
   }
 
-  /// @dev Returns the first source that covers the whole amount: the GHO of the Collector, its
-  /// aToken, then its vault. Sources are not combined, as the steward funds from one at a time.
+  /// @dev Returns the first source that covers the whole amount above its floor: the GHO of the
+  /// Collector, its aToken, then its vault. Sources are not combined, as the steward funds from one
+  /// at a time.
   /// @param amount The amount of GHO to cover.
-  /// @return The type of the source.
   /// @return The address of the source, zero if none covers the amount.
-  function _getSource(uint256 amount) internal view returns (FundingType, address) {
-    if (IERC20(GHO).balanceOf(COLLECTOR) >= amount) return (FundingType.GHO, GHO);
+  function _getSource(uint256 amount) internal view returns (address) {
+    if (_aboveFloor(GHO, IERC20(GHO).balanceOf(COLLECTOR)) >= amount) return GHO;
 
-    // The aToken is withdrawn from its pool, which must have the GHO available.
-    uint256 liquidity = IPool(IATokenPool(FUNDING_A_TOKEN).POOL()).getVirtualUnderlyingBalance(GHO);
-    if (Math.min(IERC20(FUNDING_A_TOKEN).balanceOf(COLLECTOR), liquidity) >= amount) {
-      return (FundingType.A_TOKEN, FUNDING_A_TOKEN);
+    // The aToken is withdrawn from its pool, which must have GHO available and not paused.
+    IPool pool = IPool(IAToken(FUNDING_A_TOKEN).POOL());
+    if (!pool.getConfiguration(GHO).getPaused()) {
+      uint256 aTokens = _aboveFloor(FUNDING_A_TOKEN, IERC20(FUNDING_A_TOKEN).balanceOf(COLLECTOR));
+      uint256 liquidity = pool.getVirtualUnderlyingBalance(GHO);
+      if (Math.min(aTokens, liquidity) >= amount) return FUNDING_A_TOKEN;
     }
 
-    if (IERC4626(FUNDING_VAULT).maxWithdraw(COLLECTOR) >= amount) {
-      return (FundingType.VAULT, FUNDING_VAULT);
-    }
+    uint256 withdrawable = IERC4626(FUNDING_VAULT).maxWithdraw(COLLECTOR);
+    if (_aboveFloor(FUNDING_VAULT, withdrawable) >= amount) return FUNDING_VAULT;
 
-    return (FundingType.GHO, address(0));
+    return address(0);
+  }
+
+  /// @dev Returns the part of a balance of the Collector above the floor of its source.
+  /// @param source The address of the source.
+  /// @param balance The balance of the Collector, in GHO.
+  /// @return The amount of GHO, zero if the balance is below the floor.
+  function _aboveFloor(address source, uint256 balance) internal view returns (uint256) {
+    uint256 floor = _collectorFloors[source];
+    return balance > floor ? balance - floor : 0;
   }
 
   /// @dev Returns the yield sGHO owes over a number of days, rounded down:

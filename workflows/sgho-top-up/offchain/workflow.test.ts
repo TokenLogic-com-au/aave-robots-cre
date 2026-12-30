@@ -52,12 +52,12 @@ const ABI = [
   ...erc20Abi,
 ];
 
-// `getTopUp()`: amount, funding type (1 is the aToken) and source.
-type TopUp = readonly [bigint, number, Hex];
+// `getTopUp()`: amount and source.
+type TopUp = readonly [bigint, Hex];
 const AMOUNT = parseUnits('286936', 18);
-const DUE: TopUp = [AMOUNT, 1, A_TOKEN];
-const NOT_DUE: TopUp = [0n, 0, zeroAddress];
-const UNFUNDED: TopUp = [AMOUNT, 0, zeroAddress];
+const DUE: TopUp = [AMOUNT, A_TOKEN];
+const NOT_DUE: TopUp = [0n, zeroAddress];
+const UNFUNDED: TopUp = [AMOUNT, zeroAddress];
 
 // 198M GHO owed at 4.41%: two days of yield are about 47,930 GHO and seven about 167,755.
 const OWED = parseUnits('198349938', 18);

@@ -10,15 +10,6 @@ import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
 /// @dev The payload of a report is ignored: `execute` funds the top-up returned by `getTopUp` at
 /// execution.
 interface ISGhoTopUpExecutor is IExecutorBase {
-  /// @notice The types of source the Collector funds sGHO from.
-  /// @dev `GHO` is the GHO the Collector holds, `A_TOKEN` its GHO aToken, withdrawn from the pool,
-  /// and `VAULT` its shares of a GHO vault, withdrawn from the vault.
-  enum FundingType {
-    GHO,
-    A_TOKEN,
-    VAULT
-  }
-
   /// @notice Emitted when the buffer days are set.
   /// @param bufferDays The number of days of yield sGHO is topped up with.
   event BufferDaysSet(uint256 bufferDays);
@@ -30,6 +21,11 @@ interface ISGhoTopUpExecutor is IExecutorBase {
   /// @notice Emitted when the funding interval is set.
   /// @param fundingInterval The time between top-ups, in seconds.
   event FundingIntervalSet(uint256 fundingInterval);
+
+  /// @notice Emitted when the floor of a source is set.
+  /// @param source The address of the source.
+  /// @param floor The amount of GHO left in the Collector.
+  event CollectorFloorSet(address indexed source, uint256 floor);
 
   /// @notice Thrown when the buffer days are not greater than the min buffer days or are greater
   /// than `MAX_BUFFER_DAYS`.
@@ -51,8 +47,11 @@ interface ISGhoTopUpExecutor is IExecutorBase {
   /// @notice Thrown when the funding interval is already the requested one.
   error FundingIntervalUnchanged();
 
+  /// @notice Thrown when the floor of the source is already the requested one.
+  error CollectorFloorUnchanged();
+
   /// @notice Thrown when the funding aToken is not the GHO aToken of its pool, or when the funding
-  /// vault is sGHO or is not a GHO vault.
+  /// vault is sGHO or is not a GHO vault, or when setting the floor of any other address.
   error InvalidFundingSource();
 
   /// @notice Thrown when no top-up is due at execution.
@@ -78,6 +77,13 @@ interface ISGhoTopUpExecutor is IExecutorBase {
   /// @param fundingInterval The time between top-ups, in seconds.
   function setFundingInterval(uint256 fundingInterval) external;
 
+  /// @notice Sets the amount of a source that top-ups leave in the Collector.
+  /// @dev Only callable by the owner. Every floor starts at zero. A floor above the balance of the
+  /// Collector disables the source.
+  /// @param source The address of the source: `GHO`, `FUNDING_A_TOKEN` or `FUNDING_VAULT`.
+  /// @param floor The amount of GHO left in the Collector.
+  function setCollectorFloor(address source, uint256 floor) external;
+
   /// @notice Returns the top-up due now and the source that covers it.
   /// @dev The amount is the GHO sGHO lacks to hold what it owes plus the buffer days of yield, up to
   /// the maximum funding amount of the steward. It is zero if sGHO is paused, if sGHO lacks
@@ -85,13 +91,9 @@ interface ISGhoTopUpExecutor is IExecutorBase {
   /// funding interval has passed since the last funding while sGHO holds at least the min buffer
   /// days of yield.
   /// @return amount The amount of GHO to fund sGHO with, zero if no top-up is due.
-  /// @return fundingType The type of the source.
   /// @return source The address of the token taken from the Collector: GHO, the aToken or the
   /// vault. Zero if no top-up is due or if no source covers the amount.
-  function getTopUp()
-    external
-    view
-    returns (uint256 amount, FundingType fundingType, address source);
+  function getTopUp() external view returns (uint256 amount, address source);
 
   /// @notice Returns the yield sGHO is topped up with, on top of what it owes.
   /// @return The number of days of yield.
@@ -106,6 +108,11 @@ interface ISGhoTopUpExecutor is IExecutorBase {
   /// which sGHO is topped up again.
   /// @return The funding interval, in seconds.
   function getFundingInterval() external view returns (uint256);
+
+  /// @notice Returns the amount of a source that top-ups leave in the Collector.
+  /// @param source The address of the source.
+  /// @return The amount of GHO.
+  function getCollectorFloor(address source) external view returns (uint256);
 
   /// @notice Returns the upper bound of the buffer days.
   /// @return The number of days of yield.
