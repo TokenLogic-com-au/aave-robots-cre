@@ -28,48 +28,58 @@ const GHO_DECIMALS = 18;
 
 const gho = (amount: bigint) => formatUnits(amount, GHO_DECIMALS);
 
-// `getTopUp` returns zero for several reasons: this shows the ones that need a human, a paused sGHO
-// or a zero steward maximum.
-function describeState(
+// The yield sGHO owes over a number of days, rounded down like in the executor.
+const yieldOver = (owed: bigint, targetRate: number, days: bigint) =>
+  (owed * BigInt(targetRate) * days) / (10_000n * 365n);
+
+// `getTopUp` returns zero for several reasons. A paused sGHO or a zero steward maximum stop every
+// top-up until someone acts, so they fail the run. A low reserve or a low maximum only warn.
+function checkState(
   runtime: Runtime<Config>,
   evmClient: EvmClient,
   executor: Hex,
   blockNumber: bigint,
-): string {
-  const addressOf = (functionName: 'SGHO' | 'GHO' | 'STEWARD') =>
-    read(runtime, evmClient, {
-      abi: ISGhoTopUpExecutorABI,
-      address: executor,
-      functionName,
-      blockNumber,
-    });
-  const sGho = addressOf('SGHO');
-  const paused = read(runtime, evmClient, {
-    abi: IsGhoABI,
-    address: sGho,
-    functionName: 'paused',
-    blockNumber,
-  });
-  const owed = read(runtime, evmClient, {
-    abi: IsGhoABI,
-    address: sGho,
-    functionName: 'totalAssets',
-    blockNumber,
-  });
+  label: string,
+): void {
+  const executorAt = {abi: ISGhoTopUpExecutorABI, address: executor, blockNumber} as const;
+  const sGho = read(runtime, evmClient, {...executorAt, functionName: 'SGHO'});
+  const sGhoAt = {abi: IsGhoABI, address: sGho, blockNumber} as const;
+
+  const paused = read(runtime, evmClient, {...sGhoAt, functionName: 'paused'});
+  const owed = read(runtime, evmClient, {...sGhoAt, functionName: 'totalAssets'});
+  const targetRate = read(runtime, evmClient, {...sGhoAt, functionName: 'targetRate'});
   const held = read(runtime, evmClient, {
     abi: erc20Abi,
-    address: addressOf('GHO'),
+    address: read(runtime, evmClient, {...executorAt, functionName: 'GHO'}),
     functionName: 'balanceOf',
     args: [sGho],
     blockNumber,
   });
   const maxFunding = read(runtime, evmClient, {
     abi: IsGhoStewardABI,
-    address: addressOf('STEWARD'),
+    address: read(runtime, evmClient, {...executorAt, functionName: 'STEWARD'}),
     functionName: 'getMaxFundingAmount',
     blockNumber,
   });
-  return `paused=${paused} owed=${gho(owed)} held=${gho(held)} maxFunding=${gho(maxFunding)}`;
+  runtime.log(
+    `[${label}] paused=${paused} owed=${gho(owed)} held=${gho(held)} maxFunding=${gho(maxFunding)}`,
+  );
+  if (paused) throw new Error(`[${label}] sGHO is paused`);
+  if (maxFunding === 0n) throw new Error(`[${label}] the steward maximum is zero`);
+
+  const minBufferDays = read(runtime, evmClient, {...executorAt, functionName: 'getMinBufferDays'});
+  if (held < owed + yieldOver(owed, targetRate, minBufferDays)) {
+    runtime.log(
+      `[${label}] WARNING: sGHO holds less than ${minBufferDays} days of yield and waits for the steward delay`,
+    );
+  }
+  const bufferDays = read(runtime, evmClient, {...executorAt, functionName: 'getBufferDays'});
+  const buffer = yieldOver(owed, targetRate, bufferDays);
+  if (maxFunding < buffer) {
+    runtime.log(
+      `[${label}] WARNING: the steward maximum is below ${bufferDays} days of yield (${gho(buffer)} GHO)`,
+    );
+  }
 }
 
 // Reads the top-up at a finalized block, only to skip a tick with nothing to fund: the executor
@@ -97,7 +107,7 @@ export function runForNetwork(
   });
   runtime.log(`[${label}] block=${blockNumber} topUp=${gho(amount)} source=${source}`);
   if (amount === 0n) {
-    runtime.log(`[${label}] ${describeState(runtime, evmClient, executor, blockNumber)}`);
+    checkState(runtime, evmClient, executor, blockNumber, label);
     return 'No top-up due';
   }
   // A top-up is due and the Collector cannot pay it: fail the run so that it is noticed.

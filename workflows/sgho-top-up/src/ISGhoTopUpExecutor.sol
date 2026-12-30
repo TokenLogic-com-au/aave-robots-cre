@@ -11,18 +11,45 @@ import {IExecutorBase} from 'aave-cre/IExecutorBase.sol';
 /// execution.
 interface ISGhoTopUpExecutor is IExecutorBase {
   /// @notice The types of source the Collector funds sGHO from.
-  /// @param GHO The GHO held by the Collector.
-  /// @param A_TOKEN The GHO aToken held by the Collector, withdrawn from its pool.
-  /// @param VAULT The shares of a GHO vault held by the Collector, withdrawn from the vault.
+  /// @dev `GHO` is the GHO the Collector holds, `A_TOKEN` its GHO aToken, withdrawn from the pool,
+  /// and `VAULT` its shares of a GHO vault, withdrawn from the vault.
   enum FundingType {
     GHO,
     A_TOKEN,
     VAULT
   }
 
-  /// @notice Thrown when the buffer days are not greater than `MIN_BUFFER_DAYS` or are greater
+  /// @notice Emitted when the buffer days are set.
+  /// @param bufferDays The number of days of yield sGHO is topped up with.
+  event BufferDaysSet(uint256 bufferDays);
+
+  /// @notice Emitted when the min buffer days are set.
+  /// @param minBufferDays The number of days of yield below which sGHO is topped up early.
+  event MinBufferDaysSet(uint256 minBufferDays);
+
+  /// @notice Emitted when the funding interval is set.
+  /// @param fundingInterval The time between top-ups, in seconds.
+  event FundingIntervalSet(uint256 fundingInterval);
+
+  /// @notice Thrown when the buffer days are not greater than the min buffer days or are greater
   /// than `MAX_BUFFER_DAYS`.
   error InvalidBufferDays();
+
+  /// @notice Thrown when the min buffer days are zero or are not less than the buffer days.
+  error InvalidMinBufferDays();
+
+  /// @notice Thrown when the funding interval is less than `MIN_FUNDING_INTERVAL` or greater than
+  /// `MAX_FUNDING_INTERVAL`.
+  error InvalidFundingInterval();
+
+  /// @notice Thrown when the buffer days are already the requested ones.
+  error BufferDaysUnchanged();
+
+  /// @notice Thrown when the min buffer days are already the requested ones.
+  error MinBufferDaysUnchanged();
+
+  /// @notice Thrown when the funding interval is already the requested one.
+  error FundingIntervalUnchanged();
 
   /// @notice Thrown when the funding aToken is not the GHO aToken of its pool, or when the funding
   /// vault is sGHO or is not a GHO vault.
@@ -34,12 +61,29 @@ interface ISGhoTopUpExecutor is IExecutorBase {
   /// @notice Thrown when no source of the Collector covers the top-up due at execution.
   error InsufficientFunds();
 
+  /// @notice Sets the buffer days.
+  /// @dev Only callable by the owner. They must be greater than the min buffer days, so that a
+  /// top-up leaves sGHO above the level that triggers the next one, and at most `MAX_BUFFER_DAYS`.
+  /// @param bufferDays The number of days of yield sGHO is topped up with.
+  function setBufferDays(uint256 bufferDays) external;
+
+  /// @notice Sets the min buffer days.
+  /// @dev Only callable by the owner. They must be greater than zero and less than the buffer days.
+  /// @param minBufferDays The number of days of yield below which sGHO is topped up early.
+  function setMinBufferDays(uint256 minBufferDays) external;
+
+  /// @notice Sets the funding interval.
+  /// @dev Only callable by the owner. It must be between `MIN_FUNDING_INTERVAL` and
+  /// `MAX_FUNDING_INTERVAL`.
+  /// @param fundingInterval The time between top-ups, in seconds.
+  function setFundingInterval(uint256 fundingInterval) external;
+
   /// @notice Returns the top-up due now and the source that covers it.
-  /// @dev The amount is the GHO sGHO lacks to hold what it owes plus `BUFFER_DAYS` of yield, up to
+  /// @dev The amount is the GHO sGHO lacks to hold what it owes plus the buffer days of yield, up to
   /// the maximum funding amount of the steward. It is zero if sGHO is paused, if sGHO lacks
-  /// nothing, if the minimum funding delay of the steward has not passed, or if less than
-  /// `FUNDING_INTERVAL` has passed since the last funding while sGHO holds at least
-  /// `MIN_BUFFER_DAYS` of yield.
+  /// nothing, if the minimum funding delay of the steward has not passed, or if less than the
+  /// funding interval has passed since the last funding while sGHO holds at least the min buffer
+  /// days of yield.
   /// @return amount The amount of GHO to fund sGHO with, zero if no top-up is due.
   /// @return fundingType The type of the source.
   /// @return source The address of the token taken from the Collector: GHO, the aToken or the
@@ -49,19 +93,31 @@ interface ISGhoTopUpExecutor is IExecutorBase {
     view
     returns (uint256 amount, FundingType fundingType, address source);
 
-  /// @notice Returns the minimum yield sGHO holds before it is topped up without waiting for
-  /// `FUNDING_INTERVAL`.
+  /// @notice Returns the yield sGHO is topped up with, on top of what it owes.
   /// @return The number of days of yield.
-  function MIN_BUFFER_DAYS() external view returns (uint256);
+  function getBufferDays() external view returns (uint256);
 
-  /// @notice Returns the upper bound of `BUFFER_DAYS`.
+  /// @notice Returns the yield below which sGHO is topped up without waiting for the funding
+  /// interval.
   /// @return The number of days of yield.
-  function MAX_BUFFER_DAYS() external view returns (uint256);
+  function getMinBufferDays() external view returns (uint256);
 
   /// @notice Returns the time after the last funding of the steward, by any funding manager, at
   /// which sGHO is topped up again.
   /// @return The funding interval, in seconds.
-  function FUNDING_INTERVAL() external view returns (uint256);
+  function getFundingInterval() external view returns (uint256);
+
+  /// @notice Returns the upper bound of the buffer days.
+  /// @return The number of days of yield.
+  function MAX_BUFFER_DAYS() external view returns (uint256);
+
+  /// @notice Returns the lower bound of the funding interval.
+  /// @return The funding interval, in seconds.
+  function MIN_FUNDING_INTERVAL() external view returns (uint256);
+
+  /// @notice Returns the upper bound of the funding interval.
+  /// @return The funding interval, in seconds.
+  function MAX_FUNDING_INTERVAL() external view returns (uint256);
 
   /// @notice Returns the sGhoSteward the executor funds sGHO through.
   /// @return The address of the steward.
@@ -78,10 +134,6 @@ interface ISGhoTopUpExecutor is IExecutorBase {
   /// @notice Returns the Collector that funds sGHO, as set on the steward.
   /// @return The address of the Collector.
   function COLLECTOR() external view returns (address);
-
-  /// @notice Returns the yield sGHO is topped up with, on top of what it owes.
-  /// @return The number of days of yield.
-  function BUFFER_DAYS() external view returns (uint256);
 
   /// @notice Returns the Collector aToken used when its GHO does not cover a top-up.
   /// @return The address of the aToken.

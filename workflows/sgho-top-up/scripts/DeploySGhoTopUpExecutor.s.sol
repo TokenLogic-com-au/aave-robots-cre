@@ -23,6 +23,8 @@ contract DeploySGhoTopUpExecutor is Script {
   address public constant STEWARD = 0x3F3af17Ca524c80dc54bd8Fd8EF8184C90F41AE6;
 
   uint256 public constant BUFFER_DAYS = 7;
+  uint256 public constant MIN_BUFFER_DAYS = 2;
+  uint256 public constant FUNDING_INTERVAL = 4 days;
 
   /// @dev The Prime GHO aToken, which the Collector holds.
   address public constant FUNDING_A_TOKEN = AaveV3EthereumLidoAssets.GHO_A_TOKEN;
@@ -34,14 +36,18 @@ contract DeploySGhoTopUpExecutor is Script {
   function run() external returns (address) {
     require(block.chainid == ChainIds.MAINNET, GovernanceOwners.UnsupportedChain(block.chainid));
     require(ROUTER != address(0), RouterNotDeployed());
+    (address owner, ) = GovernanceOwners.get(block.chainid);
 
     vm.startBroadcast();
     SGhoTopUpExecutor executor = new SGhoTopUpExecutor(
       ROUTER,
       STEWARD,
       BUFFER_DAYS,
+      MIN_BUFFER_DAYS,
+      FUNDING_INTERVAL,
       FUNDING_A_TOKEN,
-      FUNDING_VAULT
+      FUNDING_VAULT,
+      owner
     );
     vm.stopBroadcast();
 

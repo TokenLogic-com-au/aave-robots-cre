@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
+import {Ownable} from 'openzeppelin-contracts/contracts/access/Ownable.sol';
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {Math} from 'openzeppelin-contracts/contracts/utils/math/Math.sol';
@@ -14,29 +15,30 @@ import {IATokenPool} from './IATokenPool.sol';
 
 /// @title SGhoTopUpExecutor
 /// @author TokenLogic
-/// @notice Tops sGHO up to what it owes plus `BUFFER_DAYS` of yield, with Collector funds sent
-/// through the sGhoSteward, every `FUNDING_INTERVAL` or as soon as it holds less than
-/// `MIN_BUFFER_DAYS` of yield.
+/// @notice Tops sGHO up to what it owes plus the buffer days of yield, with Collector funds sent
+/// through the sGhoSteward, every funding interval or as soon as it holds less than the min buffer
+/// days of yield.
 /// @dev Holds `FUNDING_MANAGER_ROLE` on the steward and nothing else. The amount and the source of
 /// a top-up are computed here when the router calls `execute`: the payload of the report is
 /// ignored, so the workflow can only trigger a top-up, not shape it. The steward enforces the
-/// role, its minimum funding delay and its maximum funding amount. Changing the configuration
+/// role, its minimum funding delay and its maximum funding amount. The owner sets the buffer days,
+/// the min buffer days and the funding interval, within bounds. Changing the steward or a source
 /// takes a new executor, granted the role and set on the route.
-contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
+contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
   /// @dev The number of days the annual rate of sGHO is spread over.
   uint256 internal constant DAYS_PER_YEAR = 365;
 
   /// @dev The denominator of the target rate of sGHO, in basis points.
-  uint256 internal constant PERCENTAGE_FACTOR = 100_00;
-
-  /// @inheritdoc ISGhoTopUpExecutor
-  uint256 public constant override MIN_BUFFER_DAYS = 2;
+  uint256 internal constant PERCENTAGE_FACTOR = 10_000;
 
   /// @inheritdoc ISGhoTopUpExecutor
   uint256 public constant override MAX_BUFFER_DAYS = 7;
 
   /// @inheritdoc ISGhoTopUpExecutor
-  uint256 public constant override FUNDING_INTERVAL = 4 days;
+  uint256 public constant override MIN_FUNDING_INTERVAL = 1 days;
+
+  /// @inheritdoc ISGhoTopUpExecutor
+  uint256 public constant override MAX_FUNDING_INTERVAL = 7 days;
 
   /// @inheritdoc ISGhoTopUpExecutor
   address public immutable override STEWARD;
@@ -51,35 +53,39 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
   address public immutable override COLLECTOR;
 
   /// @inheritdoc ISGhoTopUpExecutor
-  uint256 public immutable override BUFFER_DAYS;
-
-  /// @inheritdoc ISGhoTopUpExecutor
   address public immutable override FUNDING_A_TOKEN;
 
   /// @inheritdoc ISGhoTopUpExecutor
   address public immutable override FUNDING_VAULT;
 
+  uint256 internal _bufferDays;
+  uint256 internal _minBufferDays;
+  uint256 internal _fundingInterval;
+
   /// @param router_ The address of the router allowed to call `execute`.
   /// @param steward_ The address of the sGhoSteward the executor holds `FUNDING_MANAGER_ROLE` on.
-  /// @param bufferDays_ The number of days of yield sGHO is topped up with. It must be greater
-  /// than `MIN_BUFFER_DAYS`, so that a top-up leaves sGHO above the level that triggers the next
-  /// one, and at most `MAX_BUFFER_DAYS`.
+  /// @param bufferDays_ The number of days of yield sGHO is topped up with.
+  /// @param minBufferDays_ The number of days of yield below which sGHO is topped up early.
+  /// @param fundingInterval_ The time between top-ups, in seconds.
   /// @param fundingAToken_ The address of the Collector aToken used when its GHO does not cover a
   /// top-up. It must be the GHO aToken of its pool.
   /// @param fundingVault_ The address of the Collector vault used when neither its GHO nor the
   /// aToken covers a top-up. It must be a GHO vault other than sGHO.
+  /// @param initialOwner_ The address of the initial owner.
   constructor(
     address router_,
     address steward_,
     uint256 bufferDays_,
+    uint256 minBufferDays_,
+    uint256 fundingInterval_,
     address fundingAToken_,
-    address fundingVault_
-  ) ExecutorBase(router_) {
+    address fundingVault_,
+    address initialOwner_
+  ) ExecutorBase(router_) Ownable(initialOwner_) {
     require(
       steward_ != address(0) && fundingAToken_ != address(0) && fundingVault_ != address(0),
       ZeroAddress()
     );
-    require(bufferDays_ > MIN_BUFFER_DAYS && bufferDays_ <= MAX_BUFFER_DAYS, InvalidBufferDays());
 
     address sGho = IsGhoSteward(steward_).SGHO();
     address gho = IsGhoSteward(steward_).GHO();
@@ -98,9 +104,27 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
     SGHO = sGho;
     GHO = gho;
     COLLECTOR = IsGhoSteward(steward_).COLLECTOR();
-    BUFFER_DAYS = bufferDays_;
     FUNDING_A_TOKEN = fundingAToken_;
     FUNDING_VAULT = fundingVault_;
+
+    _setBufferDays(bufferDays_);
+    _setMinBufferDays(minBufferDays_);
+    _setFundingInterval(fundingInterval_);
+  }
+
+  /// @inheritdoc ISGhoTopUpExecutor
+  function setBufferDays(uint256 bufferDays) external onlyOwner {
+    _setBufferDays(bufferDays);
+  }
+
+  /// @inheritdoc ISGhoTopUpExecutor
+  function setMinBufferDays(uint256 minBufferDays) external onlyOwner {
+    _setMinBufferDays(minBufferDays);
+  }
+
+  /// @inheritdoc ISGhoTopUpExecutor
+  function setFundingInterval(uint256 fundingInterval) external onlyOwner {
+    _setFundingInterval(fundingInterval);
   }
 
   /// @inheritdoc ISGhoTopUpExecutor
@@ -110,6 +134,21 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
     returns (uint256 amount, FundingType fundingType, address source)
   {
     return _getTopUp();
+  }
+
+  /// @inheritdoc ISGhoTopUpExecutor
+  function getBufferDays() external view returns (uint256) {
+    return _bufferDays;
+  }
+
+  /// @inheritdoc ISGhoTopUpExecutor
+  function getMinBufferDays() external view returns (uint256) {
+    return _minBufferDays;
+  }
+
+  /// @inheritdoc ISGhoTopUpExecutor
+  function getFundingInterval() external view returns (uint256) {
+    return _fundingInterval;
   }
 
   /// @dev Funds sGHO with the top-up due at execution. The payload is ignored.
@@ -127,6 +166,39 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
     }
   }
 
+  /// @dev Updates the buffer days.
+  /// @param bufferDays The number of days of yield.
+  function _setBufferDays(uint256 bufferDays) internal {
+    require(bufferDays > _minBufferDays && bufferDays <= MAX_BUFFER_DAYS, InvalidBufferDays());
+    require(bufferDays != _bufferDays, BufferDaysUnchanged());
+    _bufferDays = bufferDays;
+
+    emit BufferDaysSet(bufferDays);
+  }
+
+  /// @dev Updates the min buffer days.
+  /// @param minBufferDays The number of days of yield.
+  function _setMinBufferDays(uint256 minBufferDays) internal {
+    require(minBufferDays != 0 && minBufferDays < _bufferDays, InvalidMinBufferDays());
+    require(minBufferDays != _minBufferDays, MinBufferDaysUnchanged());
+    _minBufferDays = minBufferDays;
+
+    emit MinBufferDaysSet(minBufferDays);
+  }
+
+  /// @dev Updates the funding interval.
+  /// @param fundingInterval The funding interval, in seconds.
+  function _setFundingInterval(uint256 fundingInterval) internal {
+    require(
+      fundingInterval >= MIN_FUNDING_INTERVAL && fundingInterval <= MAX_FUNDING_INTERVAL,
+      InvalidFundingInterval()
+    );
+    require(fundingInterval != _fundingInterval, FundingIntervalUnchanged());
+    _fundingInterval = fundingInterval;
+
+    emit FundingIntervalSet(fundingInterval);
+  }
+
   /// @dev Returns the top-up due now and the source that covers it.
   /// @return amount The amount of GHO to fund sGHO with, zero if no top-up is due.
   /// @return fundingType The type of the source.
@@ -142,17 +214,17 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
     uint256 ghoBalance = IERC20(GHO).balanceOf(SGHO);
     uint256 targetRate = IsGho(SGHO).targetRate();
 
-    uint256 targetBalance = totalAssets + _yield(totalAssets, targetRate, BUFFER_DAYS);
+    uint256 targetBalance = totalAssets + _yield(totalAssets, targetRate, _bufferDays);
     if (ghoBalance >= targetBalance) return (0, FundingType.GHO, address(0));
 
     uint256 lastFunding = IsGhoSteward(STEWARD).getLastFundingTimestamp();
     if (block.timestamp < lastFunding + IsGhoSteward(STEWARD).MINIMUM_FUNDING_DELAY()) {
       return (0, FundingType.GHO, address(0));
     }
-    // Due every `FUNDING_INTERVAL`, or earlier once sGHO holds less than `MIN_BUFFER_DAYS` of yield.
+    // Due every funding interval, or earlier once sGHO holds less than the min buffer days of yield.
     if (
-      block.timestamp < lastFunding + FUNDING_INTERVAL &&
-      ghoBalance >= totalAssets + _yield(totalAssets, targetRate, MIN_BUFFER_DAYS)
+      block.timestamp < lastFunding + _fundingInterval &&
+      ghoBalance >= totalAssets + _yield(totalAssets, targetRate, _minBufferDays)
     ) {
       return (0, FundingType.GHO, address(0));
     }
@@ -185,7 +257,7 @@ contract SGhoTopUpExecutor is ExecutorBase, ISGhoTopUpExecutor {
   }
 
   /// @dev Returns the yield sGHO owes over a number of days, rounded down:
-  /// `(totalAssets * targetRate * numDays) / (100_00 * 365)`.
+  /// `(totalAssets * targetRate * numDays) / (10_000 * 365)`.
   /// @param totalAssets The amount of GHO sGHO owes.
   /// @param targetRate The annual rate of sGHO, in basis points.
   /// @param numDays The number of days.

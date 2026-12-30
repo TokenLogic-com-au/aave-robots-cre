@@ -36,7 +36,7 @@ The top-up is:
 ```
 owed   = sGHO.totalAssets()
 held   = GHO.balanceOf(sGHO)
-buffer = owed × targetRate / 10,000 × BUFFER_DAYS / 365
+buffer = owed × targetRate / 10,000 × buffer days / 365
 gap    = max(0, owed + buffer − held)
 amount = min(gap, steward maximum)
 ```
@@ -49,8 +49,8 @@ no top-up is due:
 - the steward's `getMaxFundingAmount()` is zero;
 - less than the steward's `MINIMUM_FUNDING_DELAY` (1 day) has passed since its last funding,
   which counts manual fundings too;
-- less than `FUNDING_INTERVAL` (4 days) has passed since the last funding and sGHO holds at least
-  `MIN_BUFFER_DAYS` (2) of yield.
+- less than the funding interval (4 days) has passed since the last funding and sGHO holds at
+  least the min buffer days (2) of yield.
 
 The source is the first that covers the whole `amount`: the Collector's plain GHO, then
 `FUNDING_A_TOKEN` (the Collector's balance, capped by the GHO its pool has available), then
@@ -75,8 +75,18 @@ computes, which reverts unless one is due. Each top-up is at most the steward's
 
 ### Configuration
 
-Everything is immutable: `ROUTER`, `STEWARD` (sGHO, GHO and the Collector are read from it),
-`BUFFER_DAYS` (7, above `MIN_BUFFER_DAYS` = 2 and at most `MAX_BUFFER_DAYS` = 7),
+The owner, Aave governance, can change when and how much the job funds:
+
+| Setter               | Initial value | Bounds                                  |
+| -------------------- | ------------- | --------------------------------------- |
+| `setBufferDays`      | 7             | above the min buffer days, at most 7    |
+| `setMinBufferDays`   | 2             | at least 1, below the buffer days       |
+| `setFundingInterval` | 4 days        | between 1 day and 7 days, both included |
+
+Each one emits an event and reverts if the value is out of bounds or already set. None of them
+can send GHO anywhere but sGHO or go over the steward's limits.
+
+The rest is immutable: `ROUTER`, `STEWARD` (sGHO, GHO and the Collector are read from it),
 `FUNDING_A_TOKEN` and `FUNDING_VAULT` (both required: the constructor checks that the aToken is the
 GHO aToken of its pool and that the vault is a GHO vault other than sGHO). Changing any of them
 takes a new executor, granted the role and set on the route.
@@ -132,8 +142,9 @@ make test-offchain-sgho-top-up                                                  
 
 The fork test checks `getTopUp` against the formula on live sGHO, the fallback to the aToken
 when the Collector's plain GHO falls short, a report delivered through the router with
-production metadata, and that top-ups come every four days, or earlier and capped at the
-steward's maximum when sGHO runs low.
+production metadata, that the vault of Aave V4 covers a top-up once the Collector holds shares, and
+that top-ups come every four days, or earlier and capped at the steward's maximum when sGHO runs
+low.
 
 ## Deploying
 
@@ -142,7 +153,8 @@ make deploy-sgho-top-up env=Mainnet dry=1   # simulate
 make deploy-sgho-top-up env=Mainnet         # broadcast + verify
 ```
 
-The script sets the router, the steward, seven buffer days, the Prime GHO aToken as the first
+The script sets the router, the steward, the initial values above, the governance executor as
+owner, the Prime GHO aToken as the first
 fallback source and the GHO TokenizationSpoke of Aave V4 as the second. The Collector holds no
 shares of that vault yet, so it is skipped until it does. After deploying, paste the executor
 address into `receiver` in `offchain/config.production.json`.

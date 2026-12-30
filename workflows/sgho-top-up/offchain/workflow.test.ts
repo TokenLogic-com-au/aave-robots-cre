@@ -59,9 +59,19 @@ const DUE: TopUp = [AMOUNT, 1, A_TOKEN];
 const NOT_DUE: TopUp = [0n, 0, zeroAddress];
 const UNFUNDED: TopUp = [AMOUNT, 0, zeroAddress];
 
+// 198M GHO owed at 4.41%: two days of yield are about 47,930 GHO and seven about 167,755.
+const OWED = parseUnits('198349938', 18);
+const HEALTHY = {
+  paused: false,
+  totalAssets: OWED,
+  targetRate: 441,
+  balanceOf: OWED + parseUnits('100000', 18),
+  getMaxFundingAmount: parseUnits('200000', 18),
+};
+
 type Call = {to: Hex; functionName: string; blockNumber?: bigint};
 
-function mockChain(evmMock: EvmMock, topUp: TopUp): Call[] {
+function mockChain(evmMock: EvmMock, topUp: TopUp, state: Partial<typeof HEALTHY> = {}): Call[] {
   const calls: Call[] = [];
   evmMock.headerByNumber = (req) => {
     expect(protoBigIntToBigint(req.blockNumber!)).toBe(-3n);
@@ -82,10 +92,10 @@ function mockChain(evmMock: EvmMock, topUp: TopUp): Call[] {
       STEWARD,
       SGHO,
       GHO,
-      paused: true,
-      totalAssets: parseUnits('198349938', 18),
-      balanceOf: parseUnits('198111910', 18),
-      getMaxFundingAmount: parseUnits('100000', 18),
+      getBufferDays: 7n,
+      getMinBufferDays: 2n,
+      ...HEALTHY,
+      ...state,
     };
     const result = results[functionName];
     if (result === undefined) throw new Error(`unmocked ${functionName}`);
@@ -110,11 +120,67 @@ describe('sgho-top-up workflow', () => {
     const byName = Object.fromEntries(calls.map((c) => [c.functionName, c]));
     expect(byName.paused.to).toBe(SGHO);
     expect(byName.totalAssets.to).toBe(SGHO);
+    expect(byName.targetRate.to).toBe(SGHO);
     expect(byName.balanceOf.to).toBe(GHO);
     expect(byName.getMaxFundingAmount.to).toBe(STEWARD);
     const logs = runtime.getLogs().join();
     expect(logs).toContain(`block=${FINALIZED_BLOCK} topUp=0`);
-    expect(logs).toContain('paused=true owed=198349938 held=198111910 maxFunding=100000');
+    expect(logs).toContain('paused=false owed=198349938 held=198449938 maxFunding=200000');
+    expect(logs).not.toContain('WARNING');
+    // CRE allows 15 reads per execution, counting the header.
+    expect(calls.length + 1).toBeLessThanOrEqual(15);
+  });
+
+  test('fails the run when sGHO is paused', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    mockChain(evmMock, NOT_DUE, {paused: true});
+    const {writes} = mockWrite(evmMock);
+
+    const runtime = newTestRuntime();
+    expect(() => run(runtime)).toThrow('sGHO is paused');
+    expect(runtime.getLogs().join()).toContain('paused=true');
+    expect(writes).toEqual([]);
+  });
+
+  test('fails the run when the steward maximum is zero', () => {
+    const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+    mockChain(evmMock, NOT_DUE, {getMaxFundingAmount: 0n});
+    const {writes} = mockWrite(evmMock);
+
+    expect(() => run()).toThrow('the steward maximum is zero');
+    expect(writes).toEqual([]);
+  });
+
+  test('warns when sGHO holds less than the min buffer days of yield', () => {
+    const minBuffer = (OWED * 441n * 2n) / 3_650_000n;
+    const logsWhenHolding = (balanceOf: bigint) => {
+      const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+      mockChain(evmMock, NOT_DUE, {balanceOf});
+      const runtime = newTestRuntime();
+      expect(run(runtime)).toBe('No top-up due');
+      return runtime.getLogs().join();
+    };
+
+    expect(logsWhenHolding(OWED + minBuffer - 1n)).toContain(
+      'WARNING: sGHO holds less than 2 days of yield',
+    );
+    expect(logsWhenHolding(OWED + minBuffer)).not.toContain('WARNING');
+  });
+
+  test('warns when the steward maximum is below the buffer days of yield', () => {
+    const buffer = (OWED * 441n * 7n) / 3_650_000n;
+    const logsWithMaximum = (getMaxFundingAmount: bigint) => {
+      const evmMock = EvmMock.testInstance(CHAIN_SELECTOR);
+      mockChain(evmMock, NOT_DUE, {getMaxFundingAmount});
+      const runtime = newTestRuntime();
+      expect(run(runtime)).toBe('No top-up due');
+      return runtime.getLogs().join();
+    };
+
+    expect(logsWithMaximum(buffer - 1n)).toContain(
+      'WARNING: the steward maximum is below 7 days of yield',
+    );
+    expect(logsWithMaximum(buffer)).not.toContain('WARNING');
   });
 
   test('fails the run without writing when no Collector source covers the top-up', () => {

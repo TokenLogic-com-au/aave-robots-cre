@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 import {Test} from 'forge-std/Test.sol';
 
 import {IAccessControl} from 'openzeppelin-contracts/contracts/access/IAccessControl.sol';
+import {IERC4626} from 'openzeppelin-contracts/contracts/interfaces/IERC4626.sol';
 import {IERC20} from 'openzeppelin-contracts/contracts/token/ERC20/IERC20.sol';
 import {AaveV3Ethereum} from 'aave-address-book/AaveV3Ethereum.sol';
 import {GhoEthereum} from 'aave-address-book/GhoEthereum.sol';
@@ -58,8 +59,11 @@ contract SGhoTopUpExecutorFork is Test {
       address(router),
       address(steward),
       script.BUFFER_DAYS(),
+      script.MIN_BUFFER_DAYS(),
+      script.FUNDING_INTERVAL(),
       script.FUNDING_A_TOKEN(),
-      script.FUNDING_VAULT()
+      script.FUNDING_VAULT(),
+      GovernanceV3Ethereum.EXECUTOR_LVL_1
     );
     router.setRoute(
       ROUTE_ID,
@@ -130,6 +134,34 @@ contract SGhoTopUpExecutorFork is Test {
       2,
       'collector aTokens'
     );
+    _assertNoTopUp();
+  }
+
+  /// The Collector holds no shares of the Aave V4 vault yet: with some, and without aTokens, the
+  /// vault covers the top-up.
+  function test_router_fundsSGhoFromTheV4Vault() public {
+    IERC4626 vault = IERC4626(script.FUNDING_VAULT());
+    IERC20 aToken = IERC20(script.FUNDING_A_TOKEN());
+    // Within the 125,000 GHO add cap of the vault.
+    uint256 deposit = 120_000e18;
+    deal(GHO, address(this), deposit);
+    IERC20(GHO).approve(address(vault), deposit);
+    vault.deposit(deposit, COLLECTOR);
+    uint256 aTokenBalance = aToken.balanceOf(COLLECTOR);
+    vm.prank(COLLECTOR);
+    aToken.transfer(address(this), aTokenBalance);
+
+    (uint256 amount, ISGhoTopUpExecutor.FundingType fundingType, address source) = executor
+      .getTopUp();
+    assertEq(uint8(fundingType), uint8(ISGhoTopUpExecutor.FundingType.VAULT), 'type');
+    assertEq(source, address(vault), 'source');
+    uint256 held = IERC20(GHO).balanceOf(SGHO);
+    uint256 withdrawable = vault.maxWithdraw(COLLECTOR);
+
+    _deliver();
+
+    assertEq(IERC20(GHO).balanceOf(SGHO), held + amount, 'sGHO balance');
+    assertApproxEqAbs(vault.maxWithdraw(COLLECTOR), withdrawable - amount, 2, 'collector shares');
     _assertNoTopUp();
   }
 

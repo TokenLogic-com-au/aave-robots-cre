@@ -5,8 +5,8 @@ Off-chain CRE workflow driving [`SGhoTopUpExecutor`](../src/SGhoTopUpExecutor.so
 
 1. Reads the last finalized block.
 2. At that block, reads the executor's `getTopUp()` and logs the amount and the source. If the
-   amount is zero, no top-up is due: logs whether sGHO is paused, what it owes and holds and the
-   steward's maximum, and stops.
+   amount is zero, no top-up is due: it checks the state of sGHO and the steward (see
+   [Alerts](#alerts)) and stops.
 3. Fails the run if a top-up is due and no Collector source covers it, so that it is noticed.
 4. Sends a report with an empty payload through the router with the shared `submitRoutedReport`,
    with `routeId = keccak256("sgho-top-up")` and the trigger's cron slot. It reads the router from
@@ -17,6 +17,20 @@ Off-chain CRE workflow driving [`SGhoTopUpExecutor`](../src/SGhoTopUpExecutor.so
 The read in step 2 only avoids a failed run on a tick with nothing to fund. The executor computes
 the amount and the source again when the router calls it, so the amount funded can differ slightly
 from the one logged.
+
+## Alerts
+
+| Condition                                                        | Result                |
+| ---------------------------------------------------------------- | --------------------- |
+| A top-up is due and no Collector source covers it                | the run fails         |
+| sGHO is paused                                                   | the run fails         |
+| The steward's maximum is zero                                    | the run fails         |
+| sGHO holds less than the min buffer days, in the steward's delay | `WARNING` in the logs |
+| The steward's maximum is below the buffer days of yield          | `WARNING` in the logs |
+
+All but the first are checked only when no top-up is due, to stay within the 15 reads CRE allows
+per execution. As of 2026-12-30 the steward's maximum is 100,000 GHO and seven days of yield are
+about 173,000, so the last warning shows on every one of those runs until the maximum is raised.
 
 ## Files
 
