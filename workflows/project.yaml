@@ -17,3 +17,5 @@ sgho-top-up-production-settings:
   rpcs:
     - chain-name: ethereum-mainnet
       url: ${RPC_MAINNET}
+    - chain-name: ethereum-mainnet-arbitrum-1
+      url: ${RPC_ARBITRUM}

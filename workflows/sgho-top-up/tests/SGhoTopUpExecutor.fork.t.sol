@@ -37,6 +37,7 @@ contract SGhoTopUpExecutorFork is Test {
   address internal constant COLLECTOR = address(AaveV3Ethereum.COLLECTOR);
 
   DeploySGhoTopUpExecutor internal script;
+  DeploySGhoTopUpExecutor.Config internal config;
   IsGhoSteward internal steward;
   AutomationRouter internal router;
   SGhoTopUpExecutor internal executor;
@@ -45,6 +46,7 @@ contract SGhoTopUpExecutorFork is Test {
   function setUp() public {
     vm.createSelectFork('mainnet', FORK_BLOCK);
     script = new DeploySGhoTopUpExecutor();
+    config = script.getConfig(block.chainid);
     DeployAutomationRouter routerScript = new DeployAutomationRouter();
     forwarder = routerScript.ETHEREUM_FORWARDER();
 
@@ -55,15 +57,15 @@ contract SGhoTopUpExecutorFork is Test {
       address(this),
       address(this)
     );
-    steward = IsGhoSteward(script.STEWARD());
+    steward = IsGhoSteward(config.steward);
     executor = new SGhoTopUpExecutor(
       address(router),
       address(steward),
       script.BUFFER_DAYS(),
       script.MIN_BUFFER_DAYS(),
       script.FUNDING_INTERVAL(),
-      script.FUNDING_A_TOKEN(),
-      script.FUNDING_VAULT(),
+      config.fundingAToken,
+      config.fundingVault,
       GovernanceV3Ethereum.EXECUTOR_LVL_1
     );
     router.setRoute(
@@ -107,7 +109,7 @@ contract SGhoTopUpExecutorFork is Test {
   function test_getTopUp_fallsBackToTheAToken() public view {
     (uint256 amount, address source) = executor.getTopUp();
     assertLt(IERC20(GHO).balanceOf(COLLECTOR), amount, 'collector GHO covers the top-up');
-    assertEq(source, script.FUNDING_A_TOKEN(), 'source');
+    assertEq(source, config.fundingAToken, 'source');
   }
 
   function test_getTopUp_usesPlainGho_whenTheCollectorCoversIt() public {
@@ -121,13 +123,13 @@ contract SGhoTopUpExecutorFork is Test {
   function test_router_fundsSGhoFromTheCollector() public {
     (uint256 amount, ) = executor.getTopUp();
     uint256 held = IERC20(GHO).balanceOf(SGHO);
-    uint256 collectorATokens = IERC20(script.FUNDING_A_TOKEN()).balanceOf(COLLECTOR);
+    uint256 collectorATokens = IERC20(config.fundingAToken).balanceOf(COLLECTOR);
 
     _deliver();
 
     assertEq(IERC20(GHO).balanceOf(SGHO), held + amount, 'sGHO balance');
     assertApproxEqAbs(
-      IERC20(script.FUNDING_A_TOKEN()).balanceOf(COLLECTOR),
+      IERC20(config.fundingAToken).balanceOf(COLLECTOR),
       collectorATokens - amount,
       2,
       'collector aTokens'
@@ -139,7 +141,7 @@ contract SGhoTopUpExecutorFork is Test {
   /// vault covers the top-up.
   function test_router_fundsSGhoFromTheV4Vault() public {
     _giveVaultSharesToTheCollector();
-    IERC20 aToken = IERC20(script.FUNDING_A_TOKEN());
+    IERC20 aToken = IERC20(config.fundingAToken);
     uint256 aTokenBalance = aToken.balanceOf(COLLECTOR);
     vm.prank(COLLECTOR);
     aToken.transfer(address(this), aTokenBalance);
@@ -150,7 +152,7 @@ contract SGhoTopUpExecutorFork is Test {
   function test_router_fundsSGhoFromTheV4Vault_whenGhoIsPausedInV3() public {
     _giveVaultSharesToTheCollector();
     (, address source) = executor.getTopUp();
-    assertEq(source, script.FUNDING_A_TOKEN(), 'source before the pause');
+    assertEq(source, config.fundingAToken, 'source before the pause');
 
     vm.prank(GovernanceV3Ethereum.EXECUTOR_LVL_1);
     AaveV3EthereumLido.POOL_CONFIGURATOR.setReservePause(GHO, true);
@@ -215,14 +217,14 @@ contract SGhoTopUpExecutorFork is Test {
 
   /// Deposits for the Collector, within the 125,000 GHO add cap of the vault.
   function _giveVaultSharesToTheCollector() internal {
-    IERC4626 vault = IERC4626(script.FUNDING_VAULT());
+    IERC4626 vault = IERC4626(config.fundingVault);
     deal(GHO, address(this), 120_000e18);
     IERC20(GHO).approve(address(vault), 120_000e18);
     vault.deposit(120_000e18, COLLECTOR);
   }
 
   function _assertFundsFromTheVault() internal {
-    IERC4626 vault = IERC4626(script.FUNDING_VAULT());
+    IERC4626 vault = IERC4626(config.fundingVault);
     (uint256 amount, address source) = executor.getTopUp();
     assertEq(source, address(vault), 'source');
     uint256 held = IERC20(GHO).balanceOf(SGHO);

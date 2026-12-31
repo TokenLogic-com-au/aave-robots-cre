@@ -5,6 +5,11 @@
       "chainName": "ethereum-mainnet",
       "isTestnet": false,
       "receiver": ""
+    },
+    {
+      "chainName": "ethereum-mainnet-arbitrum-1",
+      "isTestnet": false,
+      "receiver": ""
     }
   ]
 }

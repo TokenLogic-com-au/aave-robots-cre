@@ -38,7 +38,7 @@ about 173,000, so the last warning shows on every one of those runs until the ma
 | ------------------------ | ------------------------------------------------------------------- |
 | `main.ts`                | Entry point — builds the runner from the config in `workflow.yaml`. |
 | `workflow.ts`            | `initWorkflow` (one handler per network) + `runForNetwork`.         |
-| `config.production.json` | Six-hour schedule and the executor on Ethereum.                     |
+| `config.production.json` | Six-hour schedule and the executor of each chain.                   |
 | `workflow.test.ts`       | `bun test` unit suite (mocked cre-sdk EVM client).                  |
 
 `receiver` in the config is the `SGhoTopUpExecutor`, filled in once it is deployed; until then

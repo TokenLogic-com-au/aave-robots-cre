@@ -254,15 +254,20 @@ describe('sgho-top-up workflow', () => {
 });
 
 describe('config', () => {
-  test('runs every six hours on Ethereum', () => {
+  test('runs every six hours on Ethereum and Arbitrum', () => {
     const config = configSchema.parse(productionConfig);
     expect(config.schedule).toBe('0 0 */6 * * *');
-    expect(config.evms.map((n) => n.chainName)).toEqual([CHAIN_NAME]);
+    expect(config.evms.map((n) => n.chainName)).toEqual([
+      CHAIN_NAME,
+      'ethereum-mainnet-arbitrum-1',
+    ]);
   });
 
   test('registers a trigger only once the executor is set', () => {
     const config = configSchema.parse(productionConfig);
     expect(initWorkflow(config).length).toBe(0);
     expect(initWorkflow({...config, evms: [NETWORK]}).length).toBe(1);
+    const evms = config.evms.map((n) => ({...n, receiver: EXECUTOR}));
+    expect(initWorkflow({...config, evms}).length).toBe(2);
   });
 });

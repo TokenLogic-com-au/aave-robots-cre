@@ -22,9 +22,10 @@ sgho-top-up/
 ├── tests/
 │   ├── SGhoTopUpExecutor.t.sol         # unit tests (mocked sGHO, steward, pool and tokens)
 │   ├── SGhoTopUpExecutor.fork.t.sol    # fork tests: live sGHO, GHO, Collector and steward
+│   ├── SGhoTopUpExecutorArbitrum.fork.t.sol # fork tests: live Arbitrum sources, mocked sGHO
 │   └── mocks/SGhoMocks.sol
 ├── scripts/
-│   └── DeploySGhoTopUpExecutor.s.sol   # stand-alone forge deploy, Ethereum only
+│   └── DeploySGhoTopUpExecutor.s.sol   # stand-alone forge deploy, Ethereum and Arbitrum
 └── offchain/                           # CRE workflow — see offchain/README.md
 ```
 
@@ -109,15 +110,20 @@ maximum covers up to about 80,000 GHO of yield a day.
 
 ## Networks
 
-Ethereum, the only chain with sGHO as of 2026-12-30. Another chain needs its own steward,
-executor, route and config entry.
+| Chain    | Status as of 2026-12-30                                                     |
+| -------- | --------------------------------------------------------------------------- |
+| Ethereum | sGHO and the steward are deployed                                           |
+| Arbitrum | sGHO and the steward are not deployed yet; the Collector holds about 63 GHO |
+
+Each chain has its own router, steward, executor, route and Collector funds. The workflow is the
+same, with one trigger per chain in the config.
 
 ## Prerequisites
 
-As of 2026-12-30:
+As of 2026-12-30, on each chain:
 
-1. The `AutomationRouter` on Ethereum is not deployed; set `ROUTER` in the deploy script once it
-   is.
+1. The `AutomationRouter` is not deployed; set `router` in the deploy script once it is. On
+   Arbitrum, set `steward` too.
 2. Governance grants the executor `FUNDING_MANAGER_ROLE` on the steward, and sets the route on the
    router once the workflow is registered:
 
@@ -148,12 +154,18 @@ maximum when sGHO runs low.
 ## Deploying
 
 ```bash
-make deploy-sgho-top-up env=Mainnet dry=1   # simulate
+make deploy-sgho-top-up env=Mainnet dry=1   # simulate; env=Arbitrum for Arbitrum
 make deploy-sgho-top-up env=Mainnet         # broadcast + verify
 ```
 
-The script sets the router, the steward, the initial values above, the governance executor as
-owner, the Prime GHO aToken as the first
-fallback source and the GHO TokenizationSpoke of Aave V4 as the second. The Collector holds no
-shares of that vault yet, so it is skipped until it does. After deploying, paste the executor
-address into `receiver` in `offchain/config.production.json`.
+The script sets the router, the steward, the initial values above, the governance executor as owner
+and the two fallback sources of the chain:
+
+| Chain    | `FUNDING_A_TOKEN` | `FUNDING_VAULT`                        |
+| -------- | ----------------- | -------------------------------------- |
+| Ethereum | Prime GHO aToken  | GHO TokenizationSpoke of Aave V4       |
+| Arbitrum | GHO aToken        | wrapped GHO aToken (`GHO_STATA_TOKEN`) |
+
+The Collector holds no shares of either vault yet, so they are skipped until it does. The script
+reverts while the router or the steward of the chain is not set. After deploying, paste the executor
+address into the `receiver` of the chain in `offchain/config.production.json`.
