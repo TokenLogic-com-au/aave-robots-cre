@@ -268,38 +268,6 @@ contract SGhoTopUpExecutorTest is Test {
     executor.setFundingInterval(FUNDING_INTERVAL);
   }
 
-  function test_setCollectorFloor() public {
-    address[3] memory sources = [address(gho), address(aToken), address(vault)];
-    vm.startPrank(owner);
-    for (uint256 i = 0; i < sources.length; i++) {
-      assertEq(executor.getCollectorFloor(sources[i]), 0, 'initial floor');
-      vm.expectEmit(address(executor));
-      emit ISGhoTopUpExecutor.CollectorFloorSet(sources[i], i + 1);
-      executor.setCollectorFloor(sources[i], i + 1);
-    }
-    for (uint256 i = 0; i < sources.length; i++) {
-      assertEq(executor.getCollectorFloor(sources[i]), i + 1, 'floor');
-    }
-  }
-
-  function test_setCollectorFloor_revertsWith_OwnableUnauthorizedAccount() public {
-    _expectUnauthorized();
-    executor.setCollectorFloor(address(gho), 1);
-  }
-
-  function test_fuzz_setCollectorFloor_revertsWith_InvalidFundingSource(address source) public {
-    vm.assume(source != address(gho) && source != address(aToken) && source != address(vault));
-    vm.prank(owner);
-    vm.expectRevert(ISGhoTopUpExecutor.InvalidFundingSource.selector);
-    executor.setCollectorFloor(source, 1);
-  }
-
-  function test_setCollectorFloor_revertsWith_CollectorFloorUnchanged() public {
-    vm.prank(owner);
-    vm.expectRevert(ISGhoTopUpExecutor.CollectorFloorUnchanged.selector);
-    executor.setCollectorFloor(address(gho), 0);
-  }
-
   function test_getTopUp() public view {
     _assertTopUp(TOP_UP, address(gho));
   }
@@ -387,42 +355,6 @@ contract SGhoTopUpExecutorTest is Test {
     _assertTopUp(TOP_UP, address(aToken));
 
     pool.setPaused(address(gho), true);
-    _assertTopUp(TOP_UP, address(vault));
-  }
-
-  function test_getTopUp_leavesTheFloorOfTheGho() public {
-    _setFloor(address(gho), 70_000e18);
-    deal(address(gho), collector, TOP_UP + 70_000e18);
-    _assertTopUp(TOP_UP, address(gho));
-
-    deal(address(gho), collector, TOP_UP + 70_000e18 - 1);
-    _assertTopUp(TOP_UP, address(0));
-  }
-
-  function test_getTopUp_leavesTheFloorOfTheAToken() public {
-    _setFloor(address(aToken), 70_000e18);
-    deal(address(gho), collector, 0);
-    _fundAToken(TOP_UP + 70_000e18, TOP_UP);
-    _assertTopUp(TOP_UP, address(aToken));
-
-    _fundAToken(TOP_UP + 70_000e18 - 1, TOP_UP);
-    _assertTopUp(TOP_UP, address(0));
-  }
-
-  function test_getTopUp_leavesTheFloorOfTheVault() public {
-    _setFloor(address(vault), 70_000e18);
-    deal(address(gho), collector, 0);
-    vault.setMaxWithdraw(collector, TOP_UP + 70_000e18);
-    _assertTopUp(TOP_UP, address(vault));
-
-    vault.setMaxWithdraw(collector, TOP_UP + 70_000e18 - 1);
-    _assertTopUp(TOP_UP, address(0));
-  }
-
-  function test_fuzz_getTopUp_skipsASourceBelowItsFloor(uint256 floor) public {
-    floor = bound(floor, 1, type(uint256).max);
-    _setFloor(address(gho), floor);
-    vault.setMaxWithdraw(collector, TOP_UP);
     _assertTopUp(TOP_UP, address(vault));
   }
 
@@ -523,11 +455,6 @@ contract SGhoTopUpExecutorTest is Test {
   function _execute(bytes memory payload) internal {
     vm.prank(router);
     executor.execute(payload);
-  }
-
-  function _setFloor(address source, uint256 floor) internal {
-    vm.prank(owner);
-    executor.setCollectorFloor(source, floor);
   }
 
   /// @dev Gives the Collector aTokens and the pool GHO to withdraw.

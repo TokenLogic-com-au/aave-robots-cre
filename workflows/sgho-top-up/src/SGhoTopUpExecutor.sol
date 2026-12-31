@@ -24,7 +24,7 @@ import {IsGhoSteward} from './IsGhoSteward.sol';
 /// a top-up are computed here when the router calls `execute`: the payload of the report is
 /// ignored, so the workflow can only trigger a top-up, not shape it. The steward enforces the
 /// role, its minimum funding delay and its maximum funding amount. The owner sets the buffer days,
-/// the min buffer days and the funding interval, within bounds, and the floors of the Collector. Changing the steward or a source
+/// the min buffer days and the funding interval, within bounds. Changing the steward or a source
 /// takes a new executor, granted the role and set on the route.
 contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
   using ReserveConfiguration for DataTypes.ReserveConfigurationMap;
@@ -65,7 +65,6 @@ contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
   uint256 internal _bufferDays;
   uint256 internal _minBufferDays;
   uint256 internal _fundingInterval;
-  mapping(address source => uint256 floor) internal _collectorFloors;
 
   /// @param router_ The address of the router allowed to call `execute`.
   /// @param steward_ The address of the sGhoSteward the executor holds `FUNDING_MANAGER_ROLE` on.
@@ -133,18 +132,6 @@ contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
   }
 
   /// @inheritdoc ISGhoTopUpExecutor
-  function setCollectorFloor(address source, uint256 floor) external onlyOwner {
-    require(
-      source == GHO || source == FUNDING_A_TOKEN || source == FUNDING_VAULT,
-      InvalidFundingSource()
-    );
-    require(floor != _collectorFloors[source], CollectorFloorUnchanged());
-    _collectorFloors[source] = floor;
-
-    emit CollectorFloorSet(source, floor);
-  }
-
-  /// @inheritdoc ISGhoTopUpExecutor
   function getTopUp() external view returns (uint256 amount, address source) {
     return _getTopUp();
   }
@@ -162,11 +149,6 @@ contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
   /// @inheritdoc ISGhoTopUpExecutor
   function getFundingInterval() external view returns (uint256) {
     return _fundingInterval;
-  }
-
-  /// @inheritdoc ISGhoTopUpExecutor
-  function getCollectorFloor(address source) external view returns (uint256) {
-    return _collectorFloors[source];
   }
 
   /// @dev Funds sGHO with the top-up due at execution. The payload is ignored.
@@ -248,35 +230,25 @@ contract SGhoTopUpExecutor is ExecutorBase, Ownable, ISGhoTopUpExecutor {
     source = _getSource(amount);
   }
 
-  /// @dev Returns the first source that covers the whole amount above its floor: the GHO of the
-  /// Collector, its aToken, then its vault. Sources are not combined, as the steward funds from one
-  /// at a time.
+  /// @dev Returns the first source that covers the whole amount: the GHO of the Collector, its
+  /// aToken, then its vault. Sources are not combined, as the steward funds from one at a time.
   /// @param amount The amount of GHO to cover.
   /// @return The address of the source, zero if none covers the amount.
   function _getSource(uint256 amount) internal view returns (address) {
-    if (_aboveFloor(GHO, IERC20(GHO).balanceOf(COLLECTOR)) >= amount) return GHO;
+    if (IERC20(GHO).balanceOf(COLLECTOR) >= amount) return GHO;
 
     // The aToken is withdrawn from its pool, which must have GHO available and not paused.
     IPool pool = IPool(IAToken(FUNDING_A_TOKEN).POOL());
     if (!pool.getConfiguration(GHO).getPaused()) {
-      uint256 aTokens = _aboveFloor(FUNDING_A_TOKEN, IERC20(FUNDING_A_TOKEN).balanceOf(COLLECTOR));
       uint256 liquidity = pool.getVirtualUnderlyingBalance(GHO);
-      if (Math.min(aTokens, liquidity) >= amount) return FUNDING_A_TOKEN;
+      if (Math.min(IERC20(FUNDING_A_TOKEN).balanceOf(COLLECTOR), liquidity) >= amount) {
+        return FUNDING_A_TOKEN;
+      }
     }
 
-    uint256 withdrawable = IERC4626(FUNDING_VAULT).maxWithdraw(COLLECTOR);
-    if (_aboveFloor(FUNDING_VAULT, withdrawable) >= amount) return FUNDING_VAULT;
+    if (IERC4626(FUNDING_VAULT).maxWithdraw(COLLECTOR) >= amount) return FUNDING_VAULT;
 
     return address(0);
-  }
-
-  /// @dev Returns the part of a balance of the Collector above the floor of its source.
-  /// @param source The address of the source.
-  /// @param balance The balance of the Collector, in GHO.
-  /// @return The amount of GHO, zero if the balance is below the floor.
-  function _aboveFloor(address source, uint256 balance) internal view returns (uint256) {
-    uint256 floor = _collectorFloors[source];
-    return balance > floor ? balance - floor : 0;
   }
 
   /// @dev Returns the yield sGHO owes over a number of days, rounded down:

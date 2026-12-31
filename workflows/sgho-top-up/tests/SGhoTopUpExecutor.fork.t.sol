@@ -158,18 +158,6 @@ contract SGhoTopUpExecutorFork is Test {
     _assertFundsFromTheVault();
   }
 
-  function test_getTopUp_leavesTheFloorInTheCollector() public {
-    (uint256 amount, ) = executor.getTopUp();
-    deal(GHO, COLLECTOR, amount + 70_000e18 - 1);
-    (, address source) = executor.getTopUp();
-    assertEq(source, GHO, 'source without a floor');
-
-    vm.prank(GovernanceV3Ethereum.EXECUTOR_LVL_1);
-    executor.setCollectorFloor(GHO, 70_000e18);
-    (, source) = executor.getTopUp();
-    assertEq(source, script.FUNDING_A_TOKEN(), 'source with a floor');
-  }
-
   /// Four days of yield are close to the steward's maximum, so the amount may be capped.
   function test_topUp_isDueAgainAfterTheFundingInterval() public {
     _deliver();
