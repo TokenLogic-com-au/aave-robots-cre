@@ -50,7 +50,7 @@ contract DeploySGhoTopUpExecutor is Script {
     return address(executor);
   }
 
-  function getConfig(uint256 chainId) public pure returns (Config memory) {
+  function getConfig(uint256 chainId) public pure virtual returns (Config memory) {
     if (chainId == ChainIds.MAINNET) {
       return
         Config({

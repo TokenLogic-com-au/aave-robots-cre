@@ -72,9 +72,9 @@ interface ISGhoTopUpExecutor is IExecutorBase {
   /// @notice Returns the top-up due now and the source that covers it.
   /// @dev The amount is the GHO sGHO lacks to hold what it owes plus the buffer days of yield, up to
   /// the maximum funding amount of the steward. It is zero if sGHO is paused, if sGHO lacks
-  /// nothing, if the minimum funding delay of the steward has not passed, or if less than the
-  /// funding interval has passed since the last funding while sGHO holds at least the min buffer
-  /// days of yield.
+  /// nothing, if that maximum is zero, if the minimum funding delay of the steward has not passed,
+  /// or if less than the funding interval has passed since the last funding while sGHO holds at
+  /// least the min buffer days of yield.
   /// @return amount The amount of GHO to fund sGHO with, zero if no top-up is due.
   /// @return source The address of the token taken from the Collector: GHO, the aToken or the
   /// vault. Zero if no top-up is due or if no source covers the amount.

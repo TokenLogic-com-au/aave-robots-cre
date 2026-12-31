@@ -122,8 +122,8 @@ same, with one trigger per chain in the config.
 
 As of 2026-12-30, on each chain:
 
-1. The `AutomationRouter` is not deployed; set `router` in the deploy script once it is. On
-   Arbitrum, set `steward` too.
+1. The `AutomationRouter` is not deployed; set `router` in the deploy script once it is. The deploy
+   script of the router only supports Ethereum for now.
 2. Governance grants the executor `FUNDING_MANAGER_ROLE` on the steward, and sets the route on the
    router once the workflow is registered:
 
@@ -136,12 +136,19 @@ As of 2026-12-30, on each chain:
 | `executor`          | the `SGhoTopUpExecutor`                                                      |
 | `maxReportAge`      | `3600` (one hour)                                                            |
 
+On Arbitrum, also:
+
+1. Set `steward` in the deploy script once the steward is deployed.
+2. Governance grants the steward `FUNDS_ADMIN_ROLE` on the Collector, which it already has on
+   Ethereum. Without it every funding reverts.
+3. The Collector needs GHO, aTokens or vault shares. Without them the run fails when a top-up is due.
+
 ## Testing
 
 ```bash
 # from repo root
 forge test --match-path 'workflows/sgho-top-up/tests/*.t.sol' --no-match-contract 'Fork' -vvv   # unit
-RPC_MAINNET=... forge test --match-path 'workflows/sgho-top-up/tests/*.fork.t.sol' -vvv        # fork
+RPC_MAINNET=... RPC_ARBITRUM=... forge test --match-path 'workflows/sgho-top-up/tests/*.fork.t.sol' -vvv   # fork
 make test-offchain-sgho-top-up                                                                  # CRE workflow (bun)
 ```
 

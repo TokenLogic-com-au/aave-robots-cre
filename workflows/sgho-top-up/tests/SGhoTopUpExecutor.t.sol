@@ -319,6 +319,8 @@ contract SGhoTopUpExecutorTest is Test {
 
   function test_getTopUp_capsTheAmountAtTheMaxFundingAmount() public {
     steward.setMaxFundingAmount(TOP_UP - 1);
+    // The source only has to cover the capped amount.
+    deal(address(gho), collector, TOP_UP - 1);
     _assertTopUp(TOP_UP - 1, address(gho));
   }
 

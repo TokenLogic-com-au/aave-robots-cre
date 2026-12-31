@@ -19,6 +19,16 @@ import {IsGho} from '../src/IsGho.sol';
 import {IsGhoSteward} from '../src/IsGhoSteward.sol';
 import {DeploySGhoTopUpExecutor} from '../scripts/DeploySGhoTopUpExecutor.s.sol';
 
+/// @dev The deploy script with the router set, as it will be once deployed.
+contract DeployWithRouter is DeploySGhoTopUpExecutor {
+  address public constant ROUTER = address(0xBEEF);
+
+  function getConfig(uint256 chainId) public pure override returns (Config memory config) {
+    config = super.getConfig(chainId);
+    config.router = ROUTER;
+  }
+}
+
 /// @dev Live sGHO, GHO, Collector and steward; the executor is only granted its role.
 contract SGhoTopUpExecutorFork is Test {
   uint256 internal constant FORK_BLOCK = 26743700;
@@ -87,6 +97,20 @@ contract SGhoTopUpExecutorFork is Test {
   function test_deployScript_revertsWith_RouterNotDeployed() public {
     vm.expectRevert(DeploySGhoTopUpExecutor.RouterNotDeployed.selector);
     script.run();
+  }
+
+  function test_deployScript_deploysTheExecutor() public {
+    DeployWithRouter deployScript = new DeployWithRouter();
+    SGhoTopUpExecutor deployed = SGhoTopUpExecutor(deployScript.run());
+
+    assertEq(deployed.owner(), GovernanceV3Ethereum.EXECUTOR_LVL_1, 'owner');
+    assertEq(deployed.ROUTER(), deployScript.ROUTER(), 'router');
+    assertEq(deployed.STEWARD(), config.steward, 'steward');
+    assertEq(deployed.FUNDING_A_TOKEN(), config.fundingAToken, 'aToken');
+    assertEq(deployed.FUNDING_VAULT(), config.fundingVault, 'vault');
+    assertEq(deployed.getBufferDays(), 7, 'buffer days');
+    assertEq(deployed.getMinBufferDays(), 2, 'min buffer days');
+    assertEq(deployed.getFundingInterval(), 4 days, 'funding interval');
   }
 
   function test_deployScript_steward_fundsTheLiveSGho() public view {
